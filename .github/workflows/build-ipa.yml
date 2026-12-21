@@ -1,0 +1,115 @@
+name: Build iOS
+
+on:
+  push:
+    branches: [main, 'feature/ios-port']
+    paths:
+      - 'ios/**'
+      - 'assets/**'
+      - 'lib/**'
+      - 'packages/**/lib/**'
+      - 'packages/**/pubspec.yaml'
+      - 'pubspec.*'
+      - 'tool/ios_*'
+      - '.github/workflows/build-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  IOS_BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  build:
+    # workmanager_apple requires the iOS 26 SDK. Device builds cross-compile for arm64.
+    runs-on: ${{ matrix.flavor == 'simulator' && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [standard, extended, simulator]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - run: |
+          xcodebuild -version
+          flutter pub get
+      - name: Include WidgetKit and share extensions
+        if: matrix.flavor == 'extended'
+        run: |
+          gem install --user-install --no-document xcodeproj -v 1.27.0
+          ruby tool/ios_extensions.rb
+      - name: Build unsigned iPhone app and verify IPA
+        if: matrix.flavor != 'simulator'
+        run: |
+          flutter build ios --release --dart-define=NEWCLASS_USAGE=${{ vars.NEWCLASS_USAGE == 'true' }} --no-codesign --no-pub --build-number="$IOS_BUILD_NUMBER"
+          python3 -I -X utf8 tool/ios_package.py "${{ matrix.flavor }}" "$IOS_BUILD_NUMBER"
+      - name: Check Flutter and boot iPhone Simulator
+        if: matrix.flavor == 'simulator'
+        run: |
+          flutter analyze --no-pub
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,ds in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in runtime for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
+          printf 'SIMULATOR_ID=%s\n' "$device" >> "$GITHUB_ENV"
+      - name: Configure Flutter and Swift packages for the simulator
+        if: matrix.flavor == 'simulator'
+        run: flutter build ios --simulator --debug --no-pub --config-only
+      - name: Build standalone app and run RunnerTests on iPhone Simulator
+        if: matrix.flavor == 'simulator'
+        run: |
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO \
+            -only-testing:RunnerTests
+      - uses: actions/upload-artifact@v4
+        if: matrix.flavor != 'simulator'
+        with:
+          name: ios-${{ matrix.flavor }}
+          path: build/ios-release/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.repository == 'adnogpu/newclass'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ios-*
+          path: build/ios-release
+          merge-multiple: true
+      - name: Publish verified unsigned builds separately from Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -s build/ios-release/newclass-extended-unsigned.ipa
+          python3 -I -X utf8 tool/ios_package.py publish "$IOS_BUILD_NUMBER"
+          cd build/ios-release
+          sha256sum -c SHA256SUMS
+          title="newclass iOS $(jq -r .versionName ios.json) ($IOS_BUILD_NUMBER) · 未签名自签包"
+          python3 -I -X utf8 "$GITHUB_WORKSPACE/tool/site_sync.py" --archive-only ios-unsigned
+          if gh release view ios-unsigned --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload ios-unsigned --repo "$GITHUB_REPOSITORY" --clobber *.ipa SHA256SUMS
+            gh release upload ios-unsigned --repo "$GITHUB_REPOSITORY" --clobber ios.json
+            gh release edit ios-unsigned --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --title "$title" --notes-file release.md
+          else
+            gh release create ios-unsigned --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes-file release.md *.ipa SHA256SUMS ios.json
+          fi

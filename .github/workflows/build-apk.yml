@@ -1,0 +1,265 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "**.md"
+      - "website/**"
+      - "ios/**"
+      - "tool/ios_*"
+      - "tool/site*.py"
+      - "tool/test_site*.py"
+      - ".github/workflows/website.yml"
+      - ".github/workflows/build-ipa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Shared Flutter sources can change for an iOS-only release.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[ios-only]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION_NAME=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml | head -1)
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Extract release notes
+        run: |
+          python3 tool/release_notes.py "${{ steps.version.outputs.name }}" build/release/release-notes.txt
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/app/newclass-release.jks
+            {
+              echo "storeFile=newclass-release.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > android/app/key.properties
+          fi
+
+      - name: Build release APK
+        run: |
+          for attempt in 1 2 3; do
+            echo "build attempt $attempt"
+            if flutter build apk --release --dart-define=NEWCLASS_USAGE=${{ vars.NEWCLASS_USAGE == 'true' }} \
+              --split-debug-info=build/symbols \
+              --build-name="${{ steps.version.outputs.name }}" \
+              --build-number="${{ github.run_number }}"; then
+              exit 0
+            fi
+            sleep $((attempt * 20))
+          done
+          exit 1
+
+      - name: Compress and verify universal APK
+        run: |
+          mkdir -p build/release
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          output=build/release/newclass.apk
+          # Without a configured key, keep Gradle's existing development signature.
+          if [ ! -f android/app/key.properties ]; then
+            cp "$apk" "$output"
+            exit 0
+          fi
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -z -f 4 "$apk" build/aligned.apk
+          java -cp "$tools/lib/apksigner.jar" tool/SignCompactApk.java "$apk" build/aligned.apk "$output"
+          "$tools/zipalign" -c 4 "$output"
+
+      - name: Prepare release assets
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          SHA256=$(sha256sum build/release/newclass.apk | awk '{print $1}')
+          SIZE=$(stat -c%s build/release/newclass.apk)
+          export SHA256 SIZE
+          python3 tool/release_history.py build/release/history.json
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          notes = open(
+              "build/release/release-notes.txt", encoding="utf-8"
+          ).read().strip()
+          history = json.load(
+              open("build/release/history.json", encoding="utf-8")
+          )
+          data = {
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["BUILD_NUMBER"]),
+              "apk": "newclass.apk",
+              "sha256": os.environ["SHA256"],
+              "size": int(os.environ["SIZE"]),
+              "publishedAt": datetime.now(timezone.utc).strftime(
+                  "%Y-%m-%dT%H:%M:%SZ"
+              ),
+              "notes": notes,
+              "history": history,
+          }
+          with open("build/release/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write(chr(10))
+          PY
+
+      - name: Archive Dart symbols separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: newclass-symbols-${{ github.run_number }}
+          path: build/symbols/*.symbols
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: newclass-apk
+          path: |
+            build/release/newclass.apk
+            build/release/version.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Save APK download counts before replacing assets
+        if: github.repository == 'adnogpu/newclass' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -X utf8 tool/site_sync.py --archive-only latest
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES=$(cat build/release/release-notes.txt)
+
+          if ! gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            created=0
+            for attempt in 1 2 3 4 5; do
+              if gh release create latest \
+                build/release/newclass.apk build/release/version.json \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "newclass latest" \
+                --notes "$NOTES" \
+                --latest; then
+                created=1
+                break
+              fi
+              if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                created=1
+                break
+              fi
+              echo "release create failed (attempt $attempt), retrying..."
+              sleep $((attempt * 10))
+            done
+            if [ "$created" -ne 1 ]; then
+              echo "could not create release"
+              exit 1
+            fi
+          fi
+
+          uploaded=0
+          for attempt in 1 2 3 4 5; do
+            if gh release upload latest \
+              build/release/newclass.apk build/release/version.json \
+              --repo "$GITHUB_REPOSITORY" --clobber; then
+              uploaded=1
+              break
+            fi
+            echo "asset upload failed (attempt $attempt), retrying..."
+            sleep $((attempt * 10))
+          done
+          if [ "$uploaded" -ne 1 ]; then
+            # GitHub's asset API occasionally returns persistent 5xx for an
+            # existing asset. Recreating the rolling release is the reliable
+            # recovery path used when clobbering keeps failing.
+            echo "asset upload failed repeatedly; recreating rolling release"
+            gh release delete latest \
+              --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            for attempt in 1 2 3 4 5; do
+              if gh release create latest \
+                build/release/newclass.apk build/release/version.json \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "newclass latest" \
+                --notes "$NOTES" \
+                --latest; then
+                uploaded=1
+                break
+              fi
+              echo "release recreate failed (attempt $attempt), retrying..."
+              sleep $((attempt * 10))
+            done
+          fi
+          if [ "$uploaded" -ne 1 ]; then
+            echo "could not upload release assets"
+            exit 1
+          fi
+
+          edited=0
+          for attempt in 1 2 3 4 5; do
+            if gh release edit latest \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "newclass latest" \
+              --notes "$NOTES" \
+              --latest; then
+              edited=1
+              break
+            fi
+            echo "release metadata update failed (attempt $attempt), retrying..."
+            sleep $((attempt * 10))
+          done
+          if [ "$edited" -ne 1 ]; then
+            echo "could not update release metadata"
+            exit 1
+          fi

@@ -1,0 +1,51 @@
+name: Website data
+
+on:
+  workflow_run:
+    workflows: [Build APK, Build iOS]
+    branches: [main]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'tool/site*.py'
+      - 'tool/test_site*.py'
+      - '.github/workflows/website.yml'
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: >-
+      github.repository == 'adnogpu/newclass' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test website data and edge fallback
+        run: python -I -X utf8 -m unittest discover -s tool -p 'test_site*.py'
+      - name: Verify public packages and refresh download counts and website data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_IOS: ${{ github.event.workflow_run.name == 'Build iOS' }}
+        run: |
+          args=()
+          if [[ "$REQUIRE_IOS" == true ]]; then args+=(--require-ios); fi
+          python -I -X utf8 tool/site_sync.py "${args[@]}"

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fffbf1">
+  <title>newclass · 南京理工大学泰州科技学院校园助手</title>
+  <meta name="description" content="为南京理工大学泰州科技学院同学开发的校园助手。同步教务课表，查空教室、记作业、看宿舍电量。免费下载 newclass。">
+  <link rel="canonical" href="https://newclass.afsmc.cn/">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="site.css?v=6">
+  <script src="site.js?v=6" defer></script>
+</head>
+<body id="top">
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="android" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m17.52 8.79 2.16-3.74a.45.45 0 0 0-.78-.45l-2.18 3.79a13.5 13.5 0 0 0-9.43 0L5.1 4.6a.45.45 0 0 0-.78.45l2.16 3.74A11.12 11.12 0 0 0 0 18.13h24a11.12 11.12 0 0 0-6.48-9.34ZM6.49 15a1 1 0 1 1 0-2 1 1 0 1 1 0 2Zm11.02 0a1 1 0 1 1 0-2 1 1 0 1 1 0 2Z"/></symbol>
+  <symbol id="qr" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4h-3M14 20v1M21 14h.01"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3"/></symbol>
+  <symbol id="week" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16m6-16v16"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+  <symbol id="school" viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6m4-2v7"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l3 2"/></symbol>
+  <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 0a12 12 0 0 0-3.8 23.38c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.75.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.8 1.3 3.49.99.11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.39 1.24-3.23-.12-.3-.54-1.53.12-3.19 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.89.12 3.19.77.84 1.24 1.92 1.24 3.23 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.23v3.31c0 .32.22.7.83.58A12 12 0 0 0 12 0Z"/></symbol>
+</svg>
+<header><div class="wrap bar">
+  <a class="logo" href="#top"><img src="icon.png" alt="" width="44" height="44">newclass</a>
+  <nav aria-label="主导航"><a href="#features">功能介绍</a><a href="#release">更新日志</a><a href="#faq">常见问题</a></nav>
+  <a class="github" href="https://github.com/adnogpu/newclass"><svg><use href="#git"/></svg> GitHub <span>↗</span></a>
+</div></header>
+<main>
+  <section class="hero wrap" id="download">
+    <div class="pitch">
+      <p class="school"><svg><use href="#school"/></svg>南京理工大学泰州科技学院</p>
+      <h1>下一节课，<br><em>去哪儿上<svg viewBox="0 0 320 25" preserveAspectRatio="none" aria-hidden="true"><path d="M5 19Q128 -1 313 10M55 22Q170 10 278 17"/></svg></em>？</h1>
+      <p class="intro">用 newclass 同步教务课表，抬眼就能看到上课时间和教室。查空教室、记作业、看宿舍电量，也都在这里。</p>
+      <div class="actions"><a class="button primary" href="https://v4.gh-proxy.org/https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk"><svg><use href="#android"/></svg>下载 Android 版</a><button type="button" class="button scan"><svg><use href="#qr"/></svg>扫码下载</button></div>
+      <p class="meta">Android 8.0 及以上 <span>·</span> <b id="apk-version">免费使用</b> <span>·</span> <a href="https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk">备用下载 ↗</a></p>
+      <section class="ios" hidden aria-labelledby="ios-title">
+        <h3 id="ios-title">iOS 未签名 IPA <span id="ipa-version"></span></h3>
+        <p>适用于 iOS 15 及以上，仅供可自行签名的用户测试。<strong>普通 iOS 用户暂时无法直接安装。</strong>尚未上架 App Store，每次更新都需重新签名。</p>
+        <p id="extended-note" hidden>标准版只含主应用。增强版含桌面组件和分享扩展，需分别签名并配置相同的 App Group。</p>
+        <div class="ios-links"></div>
+      </section>
+      <div id="download-stats" hidden>
+        <table aria-label="各平台下载次数" aria-describedby="download-note">
+          <thead><tr><th scope="col">平台</th><th scope="col">累计下载</th><th scope="col">当前版本</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Android</th><td id="android-total"></td><td id="android-current"></td></tr>
+            <tr><th scope="row">iOS</th><td id="ios-total"></td><td id="ios-current"></td></tr>
+          </tbody>
+        </table>
+        <p id="download-note">仅统计自 1.8.0 起仍可查的 GitHub Release 文件下载次数，不代表用户数。iOS 含标准版和增强版。</p>
+      </div>
+    </div>
+    <div class="scene" aria-label="newclass 交互示例">
+      <div class="sun"></div>
+      <svg class="plane" viewBox="0 0 190 136" aria-hidden="true"><path stroke-dasharray="5 7" d="M3 128c96-3 98-62 61-51s-8 64 75-25"/><path fill="#fffaf0" d="m109 27 75-22-27 67-15-25-13 8 2-15z"/><path fill="#ffc66e" d="m129 55 2-15 53-35-42 42z"/></svg>
+      <span class="spark s1">✦</span><span class="spark s2">✦</span><span class="spark s3">✦</span>
+      <div class="phone">
+        <div class="status">09:42 <i></i><span>▮▮▮　▰</span></div>
+        <div class="screen" aria-live="polite">
+          <div class="panel"><h3>今日课表 <small>第 15 周</small></h3><p class="date">12 月 15 日　星期二</p>
+            <div class="next"><span><svg><use href="#clock"/></svg> 距离上课</span><strong>18 <small>分钟</small></strong><b>大学英语</b>明理楼 201　·　10:00 – 11:40</div>
+            <h4>今日安排 <small>3 节课</small></h4>
+            <div class="lesson"><time>10:00<br>11:40</time><div><b>大学英语</b>明理楼 201</div></div>
+            <div class="lesson"><time>14:00<br>15:40</time><div><b>计算机组成原理</b>实验楼 403</div></div>
+            <div class="lesson"><time>18:30<br>20:10</time><div><b>体育</b>东操场</div></div>
+          </div>
+          <div class="panel" hidden><h3>周课表 <small>第 15 周</small></h3><p class="date">12 月 14 日 — 12 月 20 日</p><div class="grid"><b>一</b><b>二</b><b>三</b><b>四</b><b>五</b><span>高等数学</span><i></i><span>线性代数</span><i></i><span>大学英语</span><i></i><span>大学英语</span><i></i><span>高等数学</span><span>工程制图</span><span>电子技术</span><span>计算机原理</span><i></i><span>大学英语</span><i></i><i></i><span>体育</span><span>工程制图</span><i></i><i></i></div></div>
+          <div class="panel" hidden><h3>学习</h3><div class="tiles"><div>作业与待办<b>3 项待完成</b>今日到期 1 项</div><div>课程统计<b>本周剩 14 次</b>学期进度 75%</div></div><h4>日程与自习</h4><p class="row">校历与倒计时</p><p class="row">空教室查询</p><p class="row">好友课表</p><p class="row">学期回顾</p></div>
+          <div class="panel" hidden><h3>校园</h3><div class="next mint">宿舍剩余电量<strong>76.38 <small>度</small></strong>查看用电趋势　→</div><h4>校园服务</h4><p class="row">空教室查询</p><p class="row">校园地图</p><p class="row">快递取件</p><p class="row">外卖柜查询</p></div>
+          <div class="panel" hidden><h3>设置</h3><p class="date">外观与个性化</p><div class="palette"><i></i><i></i><i></i><i></i><i></i><i></i></div><p class="row">自定义今日主页</p><p class="row">背景与课表壁纸</p><p class="row">桌面组件</p><p class="row">猫咪小屋</p><p class="row">缓存管理</p><p class="row">备份与恢复</p></div>
+        </div>
+        <div class="tabs" role="group" aria-label="切换手机演示"><button aria-pressed="true"><svg><use href="#cal"/></svg>今日课表</button><button aria-pressed="false"><svg><use href="#week"/></svg>课表</button><button aria-pressed="false"><svg><use href="#book"/></svg>学习</button><button aria-pressed="false"><svg><use href="#school"/></svg>校园</button><button aria-pressed="false"><svg><use href="#tune"/></svg>设置</button></div>
+      </div>
+      <img class="cat" src="cat.webp" alt="捧着书的橘猫" width="160" height="188">
+      <div class="hint">点点下方导航试试 <svg viewBox="0 0 60 32"><path d="M2 4q18 38 54 6m-13 0 14-2-2 14"/></svg></div>
+    </div>
+  </section>
+  <section class="features" id="features"><div class="wrap">
+    <h2>从早八到晚自习</h2>
+    <div class="cards">
+      <article><svg><use href="#cal"/></svg><h3>抬眼看下一节课</h3><p>把课表放到桌面，随时看教室和倒计时。临时调课，长按拖动就能改。</p></article>
+      <article><svg><use href="#book"/></svg><h3>和同学约个自习</h3><p>分享好友课表，找出共同空闲时段，再按楼栋、楼层和座位数挑间空教室。</p></article>
+      <article><svg><use href="#school"/></svg><h3>回宿舍前看一眼</h3><p>查剩余电量和用电趋势，顺手打开快递身份码，看看外卖有没有入柜。</p></article>
+    </div>
+  </div></section>
+  <div class="wrap lower">
+    <section id="release"><h2>更新日志</h2>
+      <div id="versions" aria-live="polite"><p>查看各版本的新功能与修复记录。</p></div>
+      <a class="more" href="https://v4.gh-proxy.org/https://raw.githubusercontent.com/adnogpu/newclass/main/CHANGELOG.md">查看全部更新 <svg><use href="#arrow"/></svg></a>
+    </section>
+    <section id="faq"><h2>常见问题</h2>
+      <details><summary>支持哪些学校和设备？</summary><p>目前适用于南京理工大学泰州科技学院，支持 Android 8.0 及以上。普通 iOS 用户暂时无法直接安装。</p></details>
+      <details><summary>第一次使用怎么同步课表？</summary><p>安装后在应用内填写本人教务账号、密码和宿舍房间号，点击「开始使用」，课表为空时点击「同步课表」。本网站不会要求你输入教务信息。</p></details>
+      <details><summary>晚上还能查看课表吗？</summary><p>可以。每天北京时间 21:00 至次日 06:00 暂停教务同步，本地课表、应用内倒计时和桌面组件仍可使用。</p></details>
+      <details><summary>使用统计会收集什么？</summary><p>支持统计的版本从 1.9.0 起默认开启，包括从旧版升级且未开启或曾关闭的用户。仅向官网发送日期、每日随机标识和当天的前台使用秒数，用于汇总活跃安装数和平均时长。统计不含学号、课表、宿舍或订单，网络服务商处理请求时可见 IP 地址。在首次提示或「设置 → 参与使用统计」中关闭后，应用会记住选择并清空待传记录，已汇总的数据会保留。</p></details>
+      <details><summary>个人设置码会备份哪些数据？</summary><p>可迁移主题、主页布局和作息等偏好。默认不含账号密码，主动勾选后需另设口令加密。课表不会备份，换机后请重新登录同步。</p></details>
+    </section>
+  </div>
+</main>
+<footer><div class="wrap"><div><a class="logo" href="#top"><img src="icon.png" alt="" width="34" height="34">newclass</a><p>独立开发的校园助手，与学校官方无隶属关系。</p></div><div class="filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">豫ICP备2024094986号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=41108102000754" target="_blank" rel="noopener noreferrer">豫公网安备41108102000754号</a></div></div></footer>
+<dialog aria-labelledby="qr-title"><form method="dialog"><button aria-label="关闭">×</button></form><h2 id="qr-title">扫码下载 newclass</h2><img src="download.png" alt="安卓版安装包下载二维码" width="234" height="234"><p>用安卓手机浏览器扫码下载 APK</p></dialog>
+</body>
+</html>

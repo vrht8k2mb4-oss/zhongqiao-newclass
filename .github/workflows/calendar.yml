@@ -1,0 +1,47 @@
+name: School calendar
+
+on:
+  schedule:
+    - cron: '17 22 * * 0' # Monday 06:17 in China
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: calendar-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Test date extraction and validation
+        run: python -I -X utf8 -m unittest discover -s tool -p test_campus_calendar.py
+      - name: Open the independent data branch
+        run: |
+          branch=$(git ls-remote --heads origin refs/heads/calendar-data)
+          if [[ -n "$branch" ]]; then
+            git fetch --depth=1 origin refs/heads/calendar-data
+            git worktree add --detach "$RUNNER_TEMP/calendar" FETCH_HEAD
+          else
+            git worktree add --orphan -b calendar-data "$RUNNER_TEMP/calendar"
+          fi
+      - name: Recognize changed images and validate the complete calendar
+        run: |
+          python -I -X utf8 -m pip install rapidocr-onnxruntime==1.4.4 onnxruntime==1.23.2 numpy==2.2.6 opencv-python==4.13.0.92
+          python -I -X utf8 tool/campus_calendar.py "$RUNNER_TEMP/calendar/calendar.json"
+      - name: Publish only validated dates and source hashes
+        run: |
+          cd "$RUNNER_TEMP/calendar"
+          git add -- calendar.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update school calendar'
+            git push origin HEAD:refs/heads/calendar-data
+          fi

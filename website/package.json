@@ -1,0 +1,11 @@
+{
+  "name": "newclass-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test ../tool/usage.test.mjs"
+  },
+  "dependencies": {
+    "@edgeone/pages-blob": "0.0.21"
+  }
+}

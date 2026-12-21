@@ -1,0 +1,48 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #f4f7fa;
+  color: #162f43;
+  font: 15px/1.65 system-ui, 'Microsoft YaHei', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+main { width: min(1120px, 94%); margin: clamp(24px, 5vw, 64px) auto; }
+header, dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+header { align-items: end; margin-bottom: 24px; flex-wrap: wrap; }
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: 32px; }
+h2 { font-size: 18px; }
+a, .number { color: #006659; }
+a { text-underline-offset: 4px; }
+.periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+section { background: white; border: 1px solid #dce5ec; border-radius: 16px; padding: 22px; }
+.number { margin-top: 16px; font-size: 38px; font-weight: 700; line-height: 1.2; }
+dl { margin-top: 18px; border-top: 1px solid #e5ecf1; padding-top: 8px; }
+dl div { margin-top: 8px; font-size: 14px; }
+dd { text-align: right; font-weight: 600; }
+p, dt { color: #4d6275; }
+aside { margin: 20px 4px 28px; font-size: 14px; }
+aside p { margin-top: 5px; }
+[role=status] { color: #764300; background: #fff1cb; padding: 12px; margin-bottom: 16px; }
+.scroll { overflow-x: auto; margin-top: 16px; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 14px; }
+th, td { text-align: right; padding: 10px; border-bottom: 1px solid #e5ecf1; }
+th:first-child { text-align: left; }
+thead { background: #edf3f7; }
+tbody th { font-weight: 500; }
+tbody tr:hover { background: #f1faf8; }
+progress { width: 9vw; max-width: 130px; height: 8px; margin-right: 16px; accent-color: #008270; vertical-align: middle; }
+@media (max-width: 920px) {
+  .periods { grid-template-columns: 1fr; }
+  .periods section { display: grid; grid-template-columns: 1fr 2fr; gap: 4px 16px; align-content: center; }
+  dl { grid-area: 1 / 2 / 4 / 3; border: 0; padding: 0; margin: 0; }
+  .number { margin-top: 0; font-size: 30px; }
+  section { padding: 15px; }
+  progress { display: none; }
+}
+@media (max-width: 540px) {
+  .periods section { display: block; }
+  .number { margin: 8px 0 0; }
+  dl { margin-top: 12px; border-top: 1px solid #e5ecf1; }
+  .history { padding: 10px; }
+}
