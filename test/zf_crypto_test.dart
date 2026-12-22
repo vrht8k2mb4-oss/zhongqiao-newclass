@@ -48,6 +48,22 @@ void main() {
     expect(utf8.decode(block.sublist(separator + 1)), password);
   });
 
+  test('extracts RSA modulus and exponent from the CAS PEM public key', () {
+    const pem =
+        '-----BEGIN PUBLIC KEY-----\n'
+        'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsRpg0c0Zfu6C99dycp1jYa8SpYguGd/Haco7Og6u/lK6nXK6vmEDWv5Ptj6ygTIbeDbQRt5ZMgo2otBrfMESEYfDPqJwaJ/ZxSK/Y8Ke1dbLk2NiiNkC2826qcqKNfDzlPSle3RbCXOTPADZyIUEqAz+7l7qAW99esQw5IoVOgJ9DtmbEKDd5o0VoROa+o9O+R4vfbcQM5i+hzyWHNISsBaWA2BW8ffpqpnzf/wXLa3fUwnEHnU2FE/YUbBHpXbJeAu9ePF7SF0rZjs/hcllLrmy9wILyZABWvrRCTw2M5LUUS1Gk8/Ae6mMwPJ4UUa/tu8w7F0g6yrIZfaF1wWJSwIDAQAB\n'
+        '-----END PUBLIC KEY-----';
+    final key = ZfCrypto.rsaFromPublicKeyPem(pem);
+    expect(base64.decode(key.modulus).length, 256);
+    expect(key.exponent, 'AQAB');
+    final cipher = ZfCrypto.encryptPassword(
+      'Test@1234',
+      modulus: key.modulus,
+      exponent: key.exponent,
+    );
+    expect(base64.decode(cipher).length, 256);
+  });
+
   test('padding is randomised', () {
     final a = ZfCrypto.encryptPassword(
       'secret',

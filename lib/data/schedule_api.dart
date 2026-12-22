@@ -63,9 +63,11 @@ class CaptchaChallenge {
 /// (上海中侨职业技术大学).
 ///
 /// The school's academic system is the Zhengfang (正方) new-generation
-/// platform at https://jw.shzq.edu.cn/jwglxt. Login uses the local account form
-/// (RSA encrypted password + image captcha); the timetable is read from the
-/// personal timetable JSON endpoint `kbcx/xskbcx_cxXsgrkb.html`.
+/// platform at https://jw.shzq.edu.cn/jwglxt. Students sign in through the
+/// school's unified identity authentication (CAS, https://cas.shzq.edu.cn) with
+/// their 智慧中侨 account; the CAS ticket is exchanged for a jwglxt session via
+/// `/sso/ddlogin`, then the timetable is read from the personal timetable JSON
+/// endpoint `kbcx/xskbcx_cxXsgrkb.html`.
 class ScheduleApi {
   ScheduleApi({
     CookieSession? session,
@@ -84,9 +86,11 @@ class ScheduleApi {
 
   static const jwOrigin = 'https://jw.shzq.edu.cn';
   static const jwBase = '$jwOrigin/jwglxt';
-  static const loginPageUrl = '$jwBase/xtgl/login_slogin.html';
-  static const publicKeyUrl = '$jwBase/xtgl/login_getPublicKey.html';
-  static const captchaUrl = '$jwBase/kaptcha';
+  static const casOrigin = 'https://cas.shzq.edu.cn';
+  static const casLoginUrl = '$casOrigin/cas/login';
+  static const casPublicKeyUrl = '$casOrigin/cas/jwt/publicKey';
+  static const casCaptchaUrl = '$casOrigin/cas/captcha.jpg';
+  static const ssoEntryUrl = '$jwOrigin/sso/ddlogin';
   static const scheduleIndexUrl =
       '$jwBase/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default';
   static const scheduleDataUrl = '$jwBase/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151';
@@ -96,7 +100,8 @@ class ScheduleApi {
 
   final CookieSession session;
   final DateTime Function() clock;
-  String _csrfToken = '';
+  String _execution = '';
+  Uri? _casUri;
 
   bool get hasCookies => session.exportCookies().isNotEmpty;
 
@@ -138,47 +143,98 @@ class ScheduleApi {
     }
   }
 
+  /// Opens the unified identity authentication entry (`/sso/ddlogin`).
+  /// Normally it redirects to the CAS login page and we keep that page's
+  /// `execution` token. If the saved CAS session is still valid the redirect
+  /// chain lands directly inside jwglxt, so no password or captcha is needed.
   Future<void> _prepareLogin() async {
     final response = await session.get(
-      Uri.parse(loginPageUrl),
+      Uri.parse(ssoEntryUrl),
       headers: const {'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8'},
     );
     final body = _decodeText(response);
     _ensureServer(response, body);
+    final finalUri = session.lastUri;
+    if (finalUri != null &&
+        finalUri.host == 'cas.shzq.edu.cn' &&
+        finalUri.path.contains('/cas/login')) {
+      final token = _extractExecution(body);
+      if (token.isEmpty) {
+        throw const LoginException('统一身份认证页面异常，请稍后重试');
+      }
+      _execution = token;
+      _casUri = finalUri;
+      return;
+    }
+    if (_isJwSession(finalUri)) {
+      _execution = '';
+      _casUri = null;
+      return;
+    }
     if (response.statusCode >= 400) {
-      throw const LoginException('登录页面加载失败，请稍后重试');
+      throw const LoginException('统一身份认证页面加载失败，请稍后重试');
     }
-    final token = _extractCsrf(body);
-    if (token.isEmpty) {
-      throw const LoginException('登录页面异常，请稍后重试');
-    }
-    _csrfToken = token;
+    throw const LoginException('统一身份认证页面异常，请稍后重试');
   }
 
-  static String _extractCsrf(String html) {
-    final patterns = [
-      RegExp(r'name="csrftoken"[^>]*?value="([^"]+)"'),
-      RegExp(r'value="([^"]+)"[^>]*?name="csrftoken"'),
-    ];
-    for (final pattern in patterns) {
-      final match = pattern.firstMatch(html);
-      if (match != null && match.group(1)!.trim().isNotEmpty) {
-        return match.group(1)!.trim();
-      }
+  static bool _isJwSession(Uri? uri) {
+    if (uri == null || uri.host != 'jw.shzq.edu.cn') return false;
+    final path = uri.path.toLowerCase();
+    return !path.contains('login_slogin') && !path.startsWith('/sso');
+  }
+
+  static String _extractExecution(String html) {
+    final fm1 = RegExp(
+      r'<form[^>]*id="fm1"[\s\S]*?</form>',
+      caseSensitive: false,
+    ).firstMatch(html)?.group(0);
+    final match = RegExp(
+      r'name="execution"\s+value="([^"]+)"',
+      caseSensitive: false,
+    ).firstMatch(fm1 ?? html);
+    return match?.group(1)?.trim() ?? '';
+  }
+
+  /// CAS reports failures as `errors = ["登录失败。"]` and/or an el-alert.
+  static List<String> _casErrors(String html) {
+    final result = <String>[];
+    final array = RegExp(
+      r'var\s+errors\s*=\s*(\[[^\]]*\])\s*;',
+    ).firstMatch(html);
+    if (array != null) {
+      try {
+        final decoded = jsonDecode(array.group(1)!);
+        if (decoded is List) {
+          for (final item in decoded) {
+            final text = '$item'.trim();
+            if (text.isNotEmpty && !result.contains(text)) result.add(text);
+          }
+        }
+      } catch (_) {}
     }
-    return '';
+    for (final match in RegExp(
+      r'<el-alert[^>]*title="([^"]+)"',
+    ).allMatches(html)) {
+      final text = match.group(1)!.trim();
+      if (text.isNotEmpty && !result.contains(text)) result.add(text);
+    }
+    return result;
   }
 
   Future<CaptchaChallenge> fetchCaptcha() async {
     try {
       await _prepareLogin();
-      final uri = Uri.parse(captchaUrl).replace(
-        queryParameters: {'time': '${clock().millisecondsSinceEpoch}'},
+      if (_casUri == null) {
+        // 统一身份认证仍有效，已自动换票进入教务系统，无需再输验证码。
+        return CaptchaChallenge(uid: '', imageBytes: Uint8List(0));
+      }
+      final uri = Uri.parse(casCaptchaUrl).replace(
+        queryParameters: {'r': '${clock().millisecondsSinceEpoch}'},
       );
       final response = await session.get(
         uri,
-        headers: const {
-          'Referer': loginPageUrl,
+        headers: {
+          'Referer': _casUri.toString(),
           'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
         },
       );
@@ -192,7 +248,7 @@ class ScheduleApi {
           contentType.contains('html')) {
         throw const ScheduleException('验证码加载失败');
       }
-      return CaptchaChallenge(uid: _csrfToken, imageBytes: response.bodyBytes);
+      return CaptchaChallenge(uid: _execution, imageBytes: response.bodyBytes);
     } on ScheduleException {
       rethrow;
     } on TimeoutException {
@@ -209,20 +265,27 @@ class ScheduleApi {
     required String answer,
   }) async {
     try {
-      var csrf = captchaUid.trim();
-      if (csrf.isEmpty) csrf = _csrfToken;
-      if (csrf.isEmpty) {
+      var execution = captchaUid.trim();
+      var casUri = _casUri;
+      if (execution.isEmpty) execution = _execution;
+      if (casUri == null || execution.isEmpty) {
+        // 可能已通过统一身份认证自动建立教务会话；否则重新打开认证页。
+        if (_isJwSession(session.lastUri)) return;
         await _prepareLogin();
-        csrf = _csrfToken;
+        if (_casUri == null) {
+          if (_isJwSession(session.lastUri)) return;
+          throw const LoginException('统一身份认证页面异常，请稍后重试');
+        }
+        casUri = _casUri!;
+        execution = _execution;
       }
 
       final now = clock().millisecondsSinceEpoch;
       final keyResponse = await session.get(
-        Uri.parse(publicKeyUrl).replace(queryParameters: {'time': '$now'}),
-        headers: const {
-          'Referer': loginPageUrl,
-          'X-Requested-With': 'XMLHttpRequest',
-          'Accept': 'application/json, text/javascript, */*; q=0.01',
+        Uri.parse(casPublicKeyUrl).replace(queryParameters: {'r': '$now'}),
+        headers: {
+          'Referer': casUri.toString(),
+          'Accept': 'text/plain, */*; q=0.01',
         },
       );
       final keyBody = _decodeText(keyResponse);
@@ -230,57 +293,64 @@ class ScheduleApi {
       if (keyResponse.statusCode >= 400) {
         throw const LoginException('登录服务暂不可用，请稍后重试');
       }
-      final decodedKey = jsonDecode(keyBody);
-      final modulus = decodedKey is Map ? '${decodedKey['modulus'] ?? ''}' : '';
-      final exponent =
-          decodedKey is Map ? '${decodedKey['exponent'] ?? ''}' : '';
-      if (modulus.isEmpty || exponent.isEmpty) {
-        throw const LoginException('登录服务返回异常');
-      }
-      final encrypted = ZfCrypto.encryptPassword(
-        password,
-        modulus: modulus,
-        exponent: exponent,
-      );
+      final key = ZfCrypto.rsaFromPublicKeyPem(keyBody);
+      final encrypted =
+          '__RSA__${ZfCrypto.encryptPassword(password, modulus: key.modulus, exponent: key.exponent)}';
+      final service = casUri.queryParameters['service'] ?? ssoEntryUrl;
 
-      final response = await session.post(
-        Uri.parse(loginPageUrl).replace(
-          queryParameters: {'time': '${clock().millisecondsSinceEpoch}'},
-        ),
-        followRedirects: true,
-        headers: const {'Origin': jwOrigin, 'Referer': loginPageUrl},
+      final response = await session.request(
+        'POST',
+        Uri.parse(casLoginUrl).replace(queryParameters: {'service': service}),
+        headers: {'Origin': casOrigin, 'Referer': casUri.toString()},
         form: {
-          'csrftoken': csrf,
-          'language': 'zh_CN',
-          'ydType': '',
-          'yhm': username.trim(),
-          'mm': encrypted,
-          'yzm': answer.trim(),
+          'username': username.trim(),
+          'password': encrypted,
+          'captcha': answer.trim(),
+          'currentMenu': '1',
+          'failN': '-1',
+          'mfaState': '',
+          'execution': execution,
+          '_eventId': 'submit',
+          'geolocation': '',
+          'fpVisitorId': '',
+          'trustAgent': '',
         },
+        followRedirects: true,
+        maxRedirects: 12,
       );
       final body = _decodeText(response);
       _ensureServer(response, body);
 
-      final path = (session.lastUri?.path ?? '').toLowerCase();
-      if (!path.contains('login_slogin') &&
-          (path.contains('index_initmenu') ||
-              path.contains('index_cxmenu') ||
-              body.contains('index_initMenu'))) {
-        final latest = _extractCsrf(body);
-        if (latest.isNotEmpty) _csrfToken = latest;
+      final finalUri = session.lastUri;
+      if (_isJwSession(finalUri)) {
+        _execution = '';
+        _casUri = null;
         return;
       }
-      if (_captchaRejected.hasMatch(body)) {
-        throw const CaptchaRejectedException();
-      }
-      if (_passwordRejected.hasMatch(body)) {
-        throw const PasswordRejectedException();
+      final onCasLogin = finalUri != null &&
+          finalUri.host == 'cas.shzq.edu.cn' &&
+          finalUri.path.contains('/cas/login');
+      if (onCasLogin || response.statusCode == 401) {
+        final errors = _casErrors(body).join(' ');
+        if (_captchaRejected.hasMatch(errors)) {
+          throw const CaptchaRejectedException();
+        }
+        if (_passwordRejected.hasMatch(errors)) {
+          throw const PasswordRejectedException();
+        }
+        if (errors.contains('锁定') || errors.contains('冻结')) {
+          throw const LoginException('账号已被锁定或冻结，请稍后再试或联系学校处理');
+        }
+        // 中侨 CAS 对账号/密码/验证码错误统一提示「登录失败。」
+        throw const LoginException('登录失败：请核对智慧中侨账号密码，并确认验证码填写正确');
       }
       if (_maintenance.hasMatch(body)) {
         throw const ScheduleMaintenanceException();
       }
-      // Never display a server-supplied message or retry an unknown rejection.
-      throw const LoginException('登录失败，请稍后重试');
+      if (finalUri != null && finalUri.host == 'jw.shzq.edu.cn') {
+        throw const LoginException('统一身份认证已通过，但教务系统未建立会话，请稍后重试');
+      }
+      throw const LoginException('登录失败：请核对智慧中侨账号密码，并确认验证码填写正确');
     } on ScheduleException {
       rethrow;
     } on FormatException {

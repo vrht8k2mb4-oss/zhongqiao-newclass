@@ -199,9 +199,15 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           final challenge = await _scheduleService.fetchCaptcha();
           if (!mounted || revision != _store.revision) return;
           final automatic = CaptchaOcr.isSupported && attempt < limit - 1;
-          final String? answer = automatic
-              ? (await CaptchaOcr.solve(challenge.imageBytes))?.toString()
-              : await showCaptchaSheet(context, challenge, notice: notice);
+          final String? answer;
+          if (challenge.imageBytes.isEmpty) {
+            // 统一身份认证仍然有效，教务会话已自动建立，无需输入验证码。
+            answer = '';
+          } else if (automatic) {
+            answer = (await CaptchaOcr.solve(challenge.imageBytes))?.toString();
+          } else {
+            answer = await showCaptchaSheet(context, challenge, notice: notice);
+          }
           if (answer == null) {
             if (automatic) continue;
             cancelled = true;

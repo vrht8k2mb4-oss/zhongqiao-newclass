@@ -137,30 +137,73 @@ class CookieSession {
     }
   }
 
+  // A cookie whose Path is not `/` is stored as `name@/path` so that two
+  // JSESSIONID cookies on the same host (for example `/sso` and `/jwglxt`
+  // during the CAS single sign-on bridge) do not overwrite each other.
   String _cookieHeader(Uri uri) {
     final jar = _cookies[uri.host];
     if (jar == null || jar.isEmpty) return '';
-    return jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+    final requestPath = uri.path.isEmpty ? '/' : uri.path;
+    final parts = <String>[];
+    for (final entry in jar.entries) {
+      final key = entry.key;
+      final at = key.indexOf('@');
+      if (at <= 0) {
+        parts.add('$key=${entry.value}');
+        continue;
+      }
+      final path = key.substring(at + 1);
+      if (requestPath == path || requestPath.startsWith('$path/')) {
+        parts.add('${key.substring(0, at)}=${entry.value}');
+      }
+    }
+    return parts.join('; ');
   }
 
   void _captureCookies(Uri uri, List<String> setCookieHeaders) {
     for (final header in setCookieHeaders) {
-      final firstPart = header.split(';').first;
+      final segments = header.split(';');
+      final firstPart = segments.first;
       final separator = firstPart.indexOf('=');
       if (separator <= 0) continue;
       final name = firstPart.substring(0, separator).trim();
       final value = firstPart.substring(separator + 1).trim();
       if (name.isEmpty) continue;
+      var path = '/';
+      for (final raw in segments.skip(1)) {
+        final part = raw.trim();
+        final eq = part.indexOf('=');
+        final attr = (eq >= 0 ? part.substring(0, eq) : part)
+            .trim()
+            .toLowerCase();
+        if (attr == 'path' && eq >= 0) {
+          path = _normalizePath(part.substring(eq + 1));
+        }
+      }
       final jar = _cookies.putIfAbsent(uri.host, () => {});
+      final storageKey = path == '/' ? name : '$name@$path';
       final lower = header.toLowerCase();
       if (lower.contains('max-age=0') ||
           lower.contains('expires=thu, 01 jan 1970')) {
-        jar.remove(name);
-      } else {
+        jar.remove(storageKey);
+        if (path == '/') jar.remove(name);
+      } else if (path == '/') {
+        jar.removeWhere((key, _) => key.startsWith('$name@'));
         jar[name] = value;
+      } else {
+        jar[storageKey] = value;
       }
       if (jar.isEmpty) _cookies.remove(uri.host);
     }
+  }
+
+  static String _normalizePath(String raw) {
+    var path = raw.trim();
+    if (path.isEmpty || !path.startsWith('/')) return '/';
+    while (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    return path;
   }
 
   static bool _isRedirect(int status) =>

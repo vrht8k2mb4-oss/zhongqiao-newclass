@@ -50,6 +50,71 @@ class ZfCrypto {
     return base64.encode(output);
   }
 
+  /// Extracts the RSA modulus and exponent (Base64, without leading zero
+  /// bytes) from a PEM `PUBLIC KEY` (SubjectPublicKeyInfo) block, as returned
+  /// by the school's CAS endpoint `/cas/jwt/publicKey`.
+  static ({String modulus, String exponent}) rsaFromPublicKeyPem(String pem) {
+    final body = pem
+        .replaceAll(RegExp(r'-----[^-]+-----'), '')
+        .replaceAll(RegExp(r'\s+'), '');
+    if (body.isEmpty) throw const FormatException('empty public key');
+    final der = base64.decode(base64.normalize(body));
+    var pos = 0;
+    ({int tag, int start, int length}) header() {
+      if (pos + 2 > der.length) throw const FormatException('truncated key');
+      final tag = der[pos++];
+      var length = der[pos++];
+      if (length & 0x80 != 0) {
+        final count = length & 0x7f;
+        if (count == 0 || count > 4 || pos + count > der.length) {
+          throw const FormatException('invalid key length');
+        }
+        length = 0;
+        for (var i = 0; i < count; i++) {
+          length = (length << 8) | der[pos++];
+        }
+      }
+      if (pos + length > der.length) {
+        throw const FormatException('truncated key');
+      }
+      final start = pos;
+      return (tag: tag, start: start, length: length);
+    }
+
+    final outer = header();
+    if (outer.tag != 0x30) throw const FormatException('not a public key');
+    pos = outer.start;
+    final algorithm = header();
+    if (algorithm.tag != 0x30) throw const FormatException('not a public key');
+    pos = algorithm.start + algorithm.length;
+    final bitString = header();
+    if (bitString.tag != 0x03 || bitString.length < 2) {
+      throw const FormatException('not a public key');
+    }
+    pos = bitString.start + 1; // unused-bits byte
+    final sequence = header();
+    if (sequence.tag != 0x30) throw const FormatException('not an RSA key');
+    pos = sequence.start;
+
+    List<int> readInteger() {
+      final t = header();
+      if (t.tag != 0x02 || t.length == 0) {
+        throw const FormatException('invalid integer');
+      }
+      final bytes = der.sublist(t.start, t.start + t.length);
+      pos = t.start + t.length;
+      var i = 0;
+      while (i < bytes.length - 1 && bytes[i] == 0) {
+        i++;
+      }
+      return bytes.sublist(i);
+    }
+
+    final modulus = readInteger();
+    final exponent = readInteger();
+    return (modulus: base64.encode(modulus), exponent: base64.encode(exponent));
+  }
+
   static BigInt _bigIntFromBase64(String value) {
     final normalized = value.trim().replaceAll(RegExp(r'\s+'), '');
     if (normalized.isEmpty) throw const FormatException('empty key');
