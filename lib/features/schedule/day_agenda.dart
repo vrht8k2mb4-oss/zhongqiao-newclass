@@ -177,7 +177,6 @@ class _DayAgenda extends StatelessWidget {
     required this.now,
     this.empty,
     this.onPower,
-    this.onPickup,
   });
   final TodayAgenda? agenda;
   final void Function(Course, int) onOpen;
@@ -185,7 +184,6 @@ class _DayAgenda extends StatelessWidget {
   final DateTime now;
   final Widget? empty;
   final VoidCallback? onPower;
-  final VoidCallback? onPickup;
 
   @override
   Widget build(BuildContext context) {
@@ -238,7 +236,6 @@ class _DayAgenda extends StatelessWidget {
                         context.select((SettingsStore store) => store.revision),
                       ),
                       active: active,
-                      onTap: onPickup,
                     ),
                   },
                 ),
@@ -924,8 +921,7 @@ class _HomePower extends StatelessWidget {
 }
 
 class _HomePickup extends StatefulWidget {
-  const _HomePickup({super.key, required this.onTap, required this.active});
-  final VoidCallback? onTap;
+  const _HomePickup({super.key, required this.active});
   final bool active;
   @override
   State<_HomePickup> createState() => _HomePickupState();
@@ -980,7 +976,6 @@ class _HomePickupState extends State<_HomePickup> with WidgetsBindingObserver {
     elevation: 0,
     color: Theme.of(context).colorScheme.surfaceContainerLowest,
     child: ListTile(
-      onTap: widget.onTap,
       leading: count > 0
           ? const CatEntry(
               CatScene.meal,

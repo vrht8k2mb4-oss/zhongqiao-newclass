@@ -193,7 +193,6 @@ class _MainShellState extends State<_MainShell>
                             now: widget.now,
                             showToday: _scheduleTab == _MainTab.today,
                             active: tab == _MainTab.today,
-                            onPickup: () => _selectCampus(CampusTab.pickup),
                           ),
                         ),
                         if (tab == _MainTab.study)

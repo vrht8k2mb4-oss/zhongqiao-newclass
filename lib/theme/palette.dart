@@ -45,6 +45,9 @@ enum AppPalette {
 
   static const standard = AppPalette.sky;
 
+  /// The Zhongqiao build keeps only 晴空蓝 and 极简黑白 as selectable themes.
+  static const selectable = [AppPalette.sky, AppPalette.mono];
+
   const AppPalette(this.label, this.shortLabel, this.light, this.dark);
   final String label;
   final String shortLabel;

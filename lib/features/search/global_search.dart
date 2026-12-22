@@ -62,7 +62,13 @@ final _shortcuts = <SearchEntry<Widget>>[
   ),
   SearchEntry(SearchGroup.campus, '学期回顾', '生成学期报告', const SemesterReportPage()),
   SearchEntry(SearchGroup.campus, '课表变动', '近期教务变更', const ChangesPage(), '调课'),
-  SearchEntry(SearchGroup.campus, '快递身份码', '淘宝与拼多多', const IdentityPage()),
+  SearchEntry(
+    SearchGroup.campus,
+    '快递身份码',
+    '直接打开淘宝身份码',
+    const IdentityPage(),
+    '淘宝 取件',
+  ),
   SearchEntry(
     SearchGroup.settings,
     '自定义今日主页',
@@ -94,7 +100,7 @@ final _shortcuts = <SearchEntry<Widget>>[
   SearchEntry(
     SearchGroup.settings,
     '猫咪小屋',
-    '名字、装扮与小鱼干',
+    '名字、装扮与互动',
     const CatProfilePage(),
   ),
   SearchEntry(

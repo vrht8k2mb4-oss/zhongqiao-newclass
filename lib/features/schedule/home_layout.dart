@@ -26,9 +26,9 @@ class HomeLayout {
   });
   static const _key = 'home.modules.v1';
 
-  /// Dorm electricity is read from a WeChat mini program at Zhongqiao, so the
-  /// power card has no data source in this build.
-  static const unsupported = {HomeModule.power};
+  /// Dorm electricity (WeChat mini program) and parcel-locker lookup have no
+  /// data source in this build, so both cards stay hidden.
+  static const unsupported = {HomeModule.power, HomeModule.pickup};
   final List<HomeModule> order;
   final Set<HomeModule> hidden;
   Iterable<HomeModule> get visible =>

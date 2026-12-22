@@ -114,7 +114,8 @@ class _ClassroomsState extends State<_Classrooms> {
 
   Future<int?> _ask(CaptchaChallenge challenge, String? notice) async {
     if (!mounted) return null;
-    return showCaptchaSheet(context, challenge, notice: notice);
+    final answer = await showCaptchaSheet(context, challenge, notice: notice);
+    return int.tryParse(answer ?? '');
   }
 
   Future<void> _readFavorites() async {

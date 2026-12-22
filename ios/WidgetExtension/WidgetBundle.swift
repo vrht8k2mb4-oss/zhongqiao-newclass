@@ -82,7 +82,6 @@ private struct ScheduleWidgets: WidgetBundle {
 
 private struct LifeWidgets: WidgetBundle {
     var body: some Widget {
-        CampusWidget(kind: .power)
         CampusWidget(kind: .weather)
         CampusWidget(kind: .cat)
         CampusWidget(kind: .tasks)

@@ -18,19 +18,28 @@ const _secondsKey = 'widget_countdown_seconds';
 
 // Store color and mode together so a launcher refresh never sees a partial
 // selection. Legacy unprefixed names are fixed light colors, 'dark' is cream.
+AppPalette? _selectablePalette(String? name) {
+  final palette = AppPalette.lookup(name);
+  return palette != null && AppPalette.selectable.contains(palette)
+      ? palette
+      : null;
+}
+
 ({AppPalette? palette, ThemeMode mode}) _readPalette(String? key) {
-  if (key == 'dark') return (palette: AppPalette.cream, mode: ThemeMode.dark);
+  if (key == 'dark') {
+    return (palette: AppPalette.standard, mode: ThemeMode.dark);
+  }
   final parts = key?.split(':');
   return switch (parts) {
     ['auto', final name] => (
-      palette: AppPalette.lookup(name),
+      palette: _selectablePalette(name),
       mode: ThemeMode.system,
     ),
     ['dark', final name] => (
-      palette: AppPalette.lookup(name),
+      palette: _selectablePalette(name),
       mode: ThemeMode.dark,
     ),
-    _ => (palette: AppPalette.lookup(key), mode: ThemeMode.light),
+    _ => (palette: _selectablePalette(key), mode: ThemeMode.light),
   };
 }
 
@@ -119,7 +128,7 @@ class _WidgetPreviewBuilderState extends State<WidgetPreviewBuilder> {
       final palette =
           look.palette ??
           AppPalette.lookup(appPalette.value) ??
-          AppPalette.cream;
+          AppPalette.standard;
       final colors = palette.colors(brightness);
       final alpha = look.opacity * 255 ~/ 100;
       return widget.builder(context, (
@@ -133,7 +142,7 @@ class _WidgetPreviewBuilderState extends State<WidgetPreviewBuilder> {
         opacity: look.opacity,
         original:
             look.palette == null &&
-            palette == AppPalette.cream &&
+            palette == AppPalette.standard &&
             look.opacity == 100,
       ));
     },
@@ -298,7 +307,7 @@ class _WidgetPreferencesState extends State<WidgetPreferences> {
                   avatar: const Icon(Icons.palette_outlined, size: 18),
                   onSelected: !_ready ? null : (_) => _select(null, _mode),
                 ),
-                for (final p in AppPalette.values)
+                for (final p in AppPalette.selectable)
                   ChoiceChip(
                     selected: _palette == p,
                     label: Text(p.shortLabel),

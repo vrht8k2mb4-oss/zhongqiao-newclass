@@ -79,7 +79,7 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               body: CampusScreen(
-                tab: CampusTab.pickup,
+                tab: CampusTab.overview,
                 onSelected: (_) {},
                 active: true,
               ),

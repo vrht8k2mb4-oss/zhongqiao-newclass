@@ -55,9 +55,7 @@ class CatProfile {
       (json['rewarded'] as List).cast<String>(),
     );
     final digest = RegExp(r'^[0-9a-f]{64}$');
-    if (!_validName(nickname) ||
-        ids.length < role.cost ||
-        !ids.every(digest.hasMatch)) {
+    if (!_validName(nickname) || !ids.every(digest.hasMatch)) {
       throw const FormatException('猫咪档案无效');
     }
     return CatProfile._(
@@ -660,21 +658,14 @@ class _ProfileBodyState extends State<_ProfileBody> {
                     alignment: WrapAlignment.center,
                     spacing: 8,
                     children: [
-                      for (final (scene, title, cost) in [
-                        (CatScene.stretch, '伸懒腰', 0),
-                        (CatScene.wave, '招招手', 3),
-                        (CatScene.play, '玩毛线', 7),
+                      for (final (scene, title) in [
+                        (CatScene.stretch, '伸懒腰'),
+                        (CatScene.wave, '招招手'),
+                        (CatScene.play, '玩毛线'),
                       ])
                         ActionChip(
-                          label: Text(
-                            profile.fish >= cost ? title : '$title · $cost 条',
-                          ),
-                          avatar: profile.fish >= cost
-                              ? null
-                              : const Icon(Icons.lock_outline, size: 16),
-                          onPressed: profile.fish >= cost
-                              ? () => _interact(scene)
-                              : null,
+                          label: Text(title),
+                          onPressed: () => _interact(scene),
                         ),
                     ],
                   ),
@@ -697,19 +688,11 @@ class _ProfileBodyState extends State<_ProfileBody> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '小鱼干 × ${profile.fish}',
+                  '全部角色和动作已解锁',
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 6),
-                if (profile.nextRole case final next?) ...[
-                  Text(
-                    '成长 Lv.${profile.level} · 再攒 ${next.cost - profile.fish} 条解锁${next.label}',
-                  ),
-                  LinearProgressIndicator(value: profile.fish / next.cost),
-                ] else
-                  Text('成长 Lv.${profile.level} · 已解锁全部角色和动作'),
-                const SizedBox(height: 6),
-                const Text('每完成一项作业或待办得 1 条，每周任务每期可领一次。累计解锁角色和动作，互动和切换不消耗小鱼干。'),
+                const Text('本版本已去除小鱼干要求，所有猫咪角色和动作都可直接切换与互动。'),
               ],
             ),
           ),
@@ -725,26 +708,16 @@ class _ProfileBodyState extends State<_ProfileBody> {
               ),
               title: Text(role.label),
               selected: role == profile.role,
-              subtitle: Text(
-                role == profile.role
-                    ? '使用中'
-                    : profile.fish >= role.cost
-                    ? '点击切换'
-                    : '还差 ${role.cost - profile.fish} 条小鱼干',
-              ),
+              subtitle: Text(role == profile.role ? '使用中' : '点击切换'),
               trailing: Icon(
                 role == profile.role
                     ? Icons.check_circle
-                    : profile.fish >= role.cost
-                    ? Icons.chevron_right
-                    : Icons.lock_outline,
+                    : Icons.chevron_right,
               ),
-              enabled: !saving && profile.fish >= role.cost,
+              enabled: !saving,
               onTap: role == profile.role
                   ? null
-                  : () => _save(
-                      (p) => p.fish >= role.cost ? p._copy(role: role) : p,
-                    ),
+                  : () => _save((p) => p._copy(role: role)),
             ),
         ],
       ],

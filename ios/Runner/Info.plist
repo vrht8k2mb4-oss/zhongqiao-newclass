@@ -15,7 +15,6 @@
 	<array>
 		<dict><key>UIApplicationShortcutItemTitle</key><string>周课表</string><key>UIApplicationShortcutItemType</key><string>newclass://week</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeDate</string></dict>
 		<dict><key>UIApplicationShortcutItemTitle</key><string>作业与待办</string><key>UIApplicationShortcutItemType</key><string>newclass://tasks</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeTask</string></dict>
-		<dict><key>UIApplicationShortcutItemTitle</key><string>宿舍电量</string><key>UIApplicationShortcutItemType</key><string>newclass://electricity</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeHome</string></dict>
 		<dict><key>UIApplicationShortcutItemTitle</key><string>快递身份码</string><key>UIApplicationShortcutItemType</key><string>newclass://identity</string><key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeShortcut</string></dict>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

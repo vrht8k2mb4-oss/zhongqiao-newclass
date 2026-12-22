@@ -390,7 +390,7 @@ class _WidgetEditorState extends State<_WidgetEditor> {
               selected: palette == null,
               onSelected: (_) => setState(() => options.palette = 'system'),
             ),
-            for (final p in AppPalette.values)
+            for (final p in AppPalette.selectable)
               ChoiceChip(
                 label: Text(p.shortLabel),
                 selected: palette == p,
@@ -474,7 +474,7 @@ class _Preview extends StatelessWidget {
     final text = options.mode == 'text';
     final photo = options.mode == 'image' ? options.image : null;
     final sample = switch (kind) {
-      CampusWidget.cat => '小橘 · Lv.2\n自习中 · 记笔记 · 小鱼干 × 4',
+      CampusWidget.cat => '小橘 · 自习中 · 记笔记',
       CampusWidget.weather => '23°C · 多云\n今日 16~25°C · 降水 20%',
       CampusWidget.power => '38.62 度${options.trend ? '\n较上次 -1.25 度' : ''}',
       CampusWidget.tasks => '提交实验报告\n今天 18:00 截止',

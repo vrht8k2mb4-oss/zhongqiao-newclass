@@ -639,36 +639,19 @@ void main() {
     },
   );
 
-  testWidgets('dragging across electricity does not issue a room request', (
+  testWidgets('campus tab bar only exposes overview and Taobao identity', (
     tester,
   ) async {
-    var requests = 0;
-    await _pumpApp(
-      tester,
-      configured: true,
-      onElectricityRequest: () => requests++,
-    );
+    await _pumpApp(tester, configured: true);
     await _tap(tester, _mainTab('campus'));
-    final before = requests;
-    final drag = await tester.startGesture(
-      tester.getCenter(_campusTab('overview')),
-    );
-    await drag.moveTo(tester.getCenter(_campusTab('electricity')));
-    await tester.pumpAndSettle();
+    expect(_campusTab('overview'), findsOneWidget);
+    expect(_campusTab('identity'), findsOneWidget);
+    expect(_campusTab('pickup'), findsNothing);
+    expect(_campusTab('electricity'), findsNothing);
     expect(
       tester.widget<CampusScreen>(find.byType(CampusScreen)).tab,
       CampusTab.overview,
     );
-    await drag.moveTo(tester.getCenter(_campusTab('pickup')));
-    await drag.up();
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<CampusScreen>(find.byType(CampusScreen)).tab,
-      CampusTab.pickup,
-    );
-    expect(requests, before);
-    await _tap(tester, _campusTab('electricity'));
-    expect(requests, greaterThan(before));
   });
 
   testWidgets('rapid bottom tab taps settle on the last destination', (

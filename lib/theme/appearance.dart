@@ -29,8 +29,11 @@ Future<void> loadAppearance({bool syncWidgets = true}) async {
     // Unavailable preferences must not prevent startup.
   }
   final key = prefs?.get(_appPaletteKey);
+  final saved = AppPalette.lookup(key is String ? key : null);
   appPalette.value =
-      (AppPalette.lookup(key is String ? key : null) ?? AppPalette.standard)
+      (saved != null && AppPalette.selectable.contains(saved)
+              ? saved
+              : AppPalette.standard)
           .name;
   liquidGlassEnabled.value = prefs?.get(_liquidGlassKey) != false;
   _interactionRefreshEnabled.value =
@@ -180,7 +183,7 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
               builder: (context, selected, _) => Wrap(
                 spacing: 8,
                 children: [
-                  for (final palette in AppPalette.values)
+                  for (final palette in AppPalette.selectable)
                     ChoiceChip(
                       label: Text(palette.label),
                       selected: selected == palette.name,

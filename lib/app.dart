@@ -208,14 +208,24 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _destination.value = switch (uri!.host) {
       'electricity' => (main: _MainTab.today, campus: previous.campus),
       'schedule' || 'cat' => (main: _MainTab.today, campus: previous.campus),
-      'identity' => (main: _MainTab.campus, campus: CampusTab.identity),
+      'identity' => (main: _MainTab.campus, campus: CampusTab.overview),
       'study' => (main: _MainTab.study, campus: previous.campus),
       'week' => (main: _MainTab.week, campus: previous.campus),
-      'pickup' => (main: _MainTab.campus, campus: CampusTab.pickup),
+      'pickup' => (main: _MainTab.campus, campus: CampusTab.overview),
       'settings' ||
       'update' => (main: _MainTab.settings, campus: previous.campus),
       _ => previous,
     };
+    if (uri.host == 'identity') {
+      // 快递身份码直接跳转到淘宝身份码。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final context = _navigatorKey.currentState?.overlay?.context;
+        if (context != null && context.mounted) {
+          unawaited(openTaobaoIdentity(context));
+        }
+      });
+    }
     if (!widget.store.isConfigured) return;
     if (const {
       'calendar',

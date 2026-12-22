@@ -47,14 +47,12 @@ class ScheduleScreen extends StatefulWidget {
     this.showToday = false,
     this.active = true,
     this.onPower,
-    this.onPickup,
     this.now = DateTime.now,
   });
 
   final bool showToday;
   final bool active;
   final VoidCallback? onPower;
-  final VoidCallback? onPickup;
   final DateTime Function() now;
 
   @override
@@ -201,8 +199,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           final challenge = await _scheduleService.fetchCaptcha();
           if (!mounted || revision != _store.revision) return;
           final automatic = CaptchaOcr.isSupported && attempt < limit - 1;
-          final answer = automatic
-              ? await CaptchaOcr.solve(challenge.imageBytes)
+          final String? answer = automatic
+              ? (await CaptchaOcr.solve(challenge.imageBytes))?.toString()
               : await showCaptchaSheet(context, challenge, notice: notice);
           if (answer == null) {
             if (automatic) continue;
@@ -212,7 +210,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           try {
             data = await _scheduleService.loginAndSync(
               challenge: challenge,
-              answer: '$answer',
+              answer: answer,
             );
           } on CaptchaRejectedException {
             notice = '验证码错误，请重新输入';
@@ -559,7 +557,6 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                 active: _showToday && widget.active,
                 now: now,
                 onPower: widget.onPower,
-                onPickup: widget.onPickup,
                 empty: agenda == null ? _emptySchedule(context) : null,
                 onOpen: _showCourse,
               ),
