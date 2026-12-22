@@ -8,12 +8,13 @@ import '../../core/schedule/schedule_edits.dart';
 import '../../core/storage/settings_store.dart';
 import 'schedule_export.dart';
 import 'schedule_layout.dart';
+import 'timetable_import.dart';
 
 export 'schedule_layout.dart' show layoutScheduleDay, scheduleCourseColors;
 
 part 'course_editor.dart';
 
-enum _Tool { add, restore, picture, calendar }
+enum _Tool { add, image, restore, picture, calendar }
 
 class ScheduleTools extends StatefulWidget {
   const ScheduleTools({super.key, required this.week, required this.day});
@@ -31,6 +32,17 @@ class _ScheduleToolsState extends State<ScheduleTools> {
     final store = context.read<SettingsStore>();
     if (tool == _Tool.add) {
       await openScheduleEditor(context, week: widget.week, day: widget.day);
+      return;
+    }
+    if (tool == _Tool.image) {
+      if (_exporting) return;
+      setState(() => _exporting = true);
+      try {
+        final imported = await importTimetableFromImage(context);
+        if (imported && mounted) _message(context, '已导入识别的课程');
+      } finally {
+        if (mounted) setState(() => _exporting = false);
+      }
       return;
     }
     if (tool == _Tool.restore) {
@@ -103,6 +115,7 @@ class _ScheduleToolsState extends State<ScheduleTools> {
       onSelected: _select,
       itemBuilder: (_) => [
         const PopupMenuItem(value: _Tool.add, child: Text('添加课程或活动')),
+        const PopupMenuItem(value: _Tool.image, child: Text('识别图片课表（自动导入）')),
         if (store.edits.hidden.isNotEmpty &&
             store.edits
                 .series(store.originalSchedule)

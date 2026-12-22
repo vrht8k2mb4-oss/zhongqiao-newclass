@@ -167,6 +167,18 @@ class _CourseEditorState extends State<_CourseEditor> {
 
   List<int> get _period => [for (var i = _first; i <= _last; i++) i];
 
+  Future<void> _importFromImage() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    bool imported = false;
+    try {
+      imported = await importTimetableFromImage(context);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (imported && mounted) Navigator.pop(context, true);
+  }
+
   Widget _sectionPicker(bool first) => DropdownButtonFormField<int>(
     key: ValueKey((first, _first, _last)),
     initialValue: first ? _first : _last,
@@ -310,6 +322,22 @@ class _CourseEditorState extends State<_CourseEditor> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (widget.course == null) ...[
+                  OutlinedButton.icon(
+                    onPressed: _saving ? null : _importFromImage,
+                    icon: const Icon(Icons.image_search_rounded),
+                    label: const Text('识别图片课表（自动识别并批量导入）'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 14),
+                    child: Text(
+                      '选择课表截图（需包含星期一至星期日表头），自动识别课程名称、星期、节次、周次、教室和教师，导入前可勾选和修改。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
                 TextFormField(
                   controller: _name,
                   decoration: const InputDecoration(labelText: '课程或活动名称'),
