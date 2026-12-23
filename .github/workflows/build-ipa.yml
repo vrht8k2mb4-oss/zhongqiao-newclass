@@ -27,7 +27,7 @@ env:
 jobs:
   build:
     # workmanager_apple requires the iOS 26 SDK. Device builds cross-compile for arm64.
-    runs-on: ${{ matrix.flavor == 'simulator' && 'macos-26' || 'macos-26-intel' }}
+    runs-on: macos-15
     timeout-minutes: 40
     strategy:
       fail-fast: false
