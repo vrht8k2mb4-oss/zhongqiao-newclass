@@ -155,49 +155,12 @@ void main() {
     }
   });
 
-  testWidgets('统计不触发 updateStatus，活动下载禁用清理，确认后仅走过期清理通道', (tester) async {
-    var active = true;
+  testWidgets('移除更新包项后仅保留临时文件、天气与校历，且不调用原生更新通道', (tester) async {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
-      if (call.method == 'updateCacheInfo') {
-        return {'total': 2048, 'expired': 1024, 'active': active};
-      }
-      return null;
+      throw PlatformException(code: 'private-error');
     });
-    await tester.pumpWidget(const MaterialApp(home: CacheManagementPage()));
-    await tester.pumpAndSettle();
-    final button = find.byKey(const ValueKey('update'));
-    expect(tester.widget<TextButton>(button).onPressed, isNull);
-    expect(find.textContaining('下载任务进行中'), findsOneWidget);
-    expect(calls.single.method, 'updateCacheInfo');
-    active = false;
-    await tester.tap(find.byTooltip('重新统计'));
-    await tester.pumpAndSettle();
-    expect(find.text('约 2.0 KB · 可清理 1.0 KB'), findsOneWidget);
-    await tester.tap(button);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(calls, hasLength(2));
-    await tester.tap(button);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('确认清理'));
-    await tester.pumpAndSettle();
-    expect(calls.map((e) => e.method), [
-      'updateCacheInfo',
-      'updateCacheInfo',
-      'clearUpdate',
-      'updateCacheInfo',
-    ]);
-    expect(calls[2].arguments, {'expiredOnly': true});
-  });
-
-  testWidgets('原生统计不可用时安全降级，天气可单独清理并刷新大小', (tester) async {
-    messenger.setMockMethodCallHandler(
-      channel,
-      (_) async => throw PlatformException(code: 'private-error'),
-    );
     SharedPreferences.setMockInitialValues({
       ...personal,
       WeatherService.cacheKey: '天气',
@@ -205,22 +168,54 @@ void main() {
     });
     await tester.pumpWidget(const MaterialApp(home: CacheManagementPage()));
     await tester.pumpAndSettle();
+    expect(calls, isEmpty);
     expect(find.textContaining('private-error'), findsNothing);
+    expect(find.byKey(const ValueKey('update')), findsNothing);
+    expect(find.text('更新包'), findsNothing);
+    expect(find.textContaining('更新'), findsNothing);
+    expect(find.byKey(const ValueKey('temporary')), findsOneWidget);
+    expect(find.byKey(const ValueKey('weather')), findsOneWidget);
+    expect(find.byKey(const ValueKey('calendar')), findsOneWidget);
+    // 测试宿主没有移动端临时目录：临时文件项安全降级为大小不可用。
     expect(
-      tester.widget<TextButton>(find.byKey(const ValueKey('update'))).onPressed,
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('temporary')))
+          .onPressed,
       isNull,
     );
+    expect(find.textContaining('private-error'), findsNothing);
+  });
+
+  testWidgets('取消不清理，确认后天气可单独清理并刷新大小', (tester) async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    SharedPreferences.setMockInitialValues({
+      ...personal,
+      WeatherService.cacheKey: '天气',
+      CalendarStore.cacheKey: '校历',
+    });
+    await tester.pumpWidget(const MaterialApp(home: CacheManagementPage()));
+    await tester.pumpAndSettle();
     final button = find.byKey(const ValueKey('weather'));
     await tester.ensureVisible(button);
     await tester.pumpAndSettle();
     expect(find.text('约 6 B · 可清理 6 B'), findsWidgets);
     await tester.tap(button);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(WeatherService.cacheKey), '天气');
+    await tester.tap(button);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('确认清理'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextButton>(button).onPressed, isNull);
-    final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(CalendarStore.cacheKey), '校历');
     expect(prefs.containsKey(WeatherService.cacheKey), isFalse);
+    expect(calls, isEmpty);
   });
 }

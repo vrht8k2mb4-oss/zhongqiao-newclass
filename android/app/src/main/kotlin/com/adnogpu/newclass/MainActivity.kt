@@ -8,7 +8,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.InputDevice
 import android.view.MotionEvent
-import com.adnogpu.newclass.update.UpdateJobs
 import com.adnogpu.newclass.widget.TodayScheduleWidgetProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -108,8 +107,6 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
-                    "updateCacheInfo", "updateStatus", "startUpdate", "cancelUpdate", "clearUpdate", "installApk", "openUpdateWebsite" ->
-                        UpdateJobs.handle(this, call, result)
                     "appVersion" -> {
                         try {
                             val info = packageManager.getPackageInfo(packageName, 0)

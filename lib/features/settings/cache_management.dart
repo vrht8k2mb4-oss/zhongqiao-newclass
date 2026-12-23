@@ -4,14 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/update/apk_installer.dart';
 import '../calendar/calendar_store.dart';
 import '../calendar/campus_calendar.dart';
 import '../weather/weather_service.dart';
 import 'temporary_exports.dart';
 
 enum _Item {
-  update('更新包', '仅清理超过 7 天的安装包和下载分段。'),
   temporary('临时文件', '仅清理超过 24 小时的回顾图片或诊断报告临时副本。'),
   weather('校园天气', '清除天气预报，下次刷新时重新获取。'),
   calendar('校历缓存', '恢复内置校历，保留个人倒计时。');
@@ -21,7 +19,7 @@ enum _Item {
   final String note;
 }
 
-typedef _Usage = ({int total, int removable, bool active});
+typedef _Usage = ({int total, int removable});
 
 String _size(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -34,16 +32,9 @@ bool get _ios => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 Future<_Usage?> _measure(_Item item, SharedPreferences? prefs) async {
   try {
     switch (item) {
-      case _Item.update:
-        final info = await ApkInstaller.cacheInfo();
-        return (
-          total: info.total,
-          removable: info.expired,
-          active: info.active,
-        );
       case _Item.temporary:
         final info = await temporaryExports(ios: _ios);
-        return (total: info.total, removable: info.expired, active: false);
+        return (total: info.total, removable: info.expired);
       case _Item.weather:
       case _Item.calendar:
         if (prefs == null) return null;
@@ -61,7 +52,7 @@ Future<_Usage?> _measure(_Item item, SharedPreferences? prefs) async {
             return null;
           }
         }
-        return (total: bytes, removable: bytes, active: false);
+        return (total: bytes, removable: bytes);
     }
   } catch (_) {
     return null;
@@ -77,8 +68,8 @@ class CacheManagementPage extends StatefulWidget {
 
 class _CacheManagementPageState extends State<CacheManagementPage> {
   final _items = [
-    if (ApkInstaller.supported) _Item.update,
-    if (ApkInstaller.supported || _ios) _Item.temporary,
+    if (!kIsWeb && (defaultTargetPlatform == TargetPlatform.android || _ios))
+      _Item.temporary,
     _Item.weather,
     _Item.calendar,
   ];
@@ -135,8 +126,6 @@ class _CacheManagementPageState extends State<CacheManagementPage> {
     var message = '已清理${item.title}';
     try {
       switch (item) {
-        case _Item.update:
-          await ApkInstaller.clear(expiredOnly: true);
         case _Item.temporary:
           await temporaryExports(ios: _ios, clearExpired: true);
         case _Item.weather:
@@ -145,7 +134,7 @@ class _CacheManagementPageState extends State<CacheManagementPage> {
           await campusCalendar.clearCache();
       }
     } catch (_) {
-      message = '未能完成清理，请在下载或刷新结束后重试';
+      message = '未能完成清理，请在刷新结束后重试';
     }
     if (!mounted) return;
     await _refresh();
@@ -158,7 +147,7 @@ class _CacheManagementPageState extends State<CacheManagementPage> {
     final usage = _usage[item];
     final detail = usage == null
         ? '大小暂不可用'
-        : '约 ${_size(usage.total)}${usage.active ? ' · 下载任务进行中，已保护' : ' · 可清理 ${_size(usage.removable)}'}';
+        : '约 ${_size(usage.total)} · 可清理 ${_size(usage.removable)}';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),

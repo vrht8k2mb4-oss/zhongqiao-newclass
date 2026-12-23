@@ -11,28 +11,93 @@ class ScheduleSlot {
   final List<int> sections;
   final String timeRange;
 
-  static const fallback = [
-    ScheduleSlot(label: '1,2节', sections: [1, 2], timeRange: ''),
-    ScheduleSlot(label: '3,4节', sections: [3, 4], timeRange: ''),
-    ScheduleSlot(label: '5,6节', sections: [5, 6], timeRange: ''),
-    ScheduleSlot(label: '7,8节', sections: [7, 8], timeRange: ''),
-    ScheduleSlot(label: '9,10节', sections: [9, 10], timeRange: ''),
+  /// Built-in bell schedule for Shanghai Zhongqiao. It is used whenever the
+  /// school response has no usable times, and is the starting point for the
+  /// editable timetable in Settings.
+  static const defaults = [
+    ScheduleSlot(label: '1-2节', sections: [1, 2], timeRange: '08:35-09:55'),
+    ScheduleSlot(label: '3-4节', sections: [3, 4], timeRange: '10:10-11:30'),
+    ScheduleSlot(label: '5-6节', sections: [5, 6], timeRange: '12:35-13:55'),
+    ScheduleSlot(label: '7-8节', sections: [7, 8], timeRange: '14:10-15:30'),
+    ScheduleSlot(label: '9-10节', sections: [9, 10], timeRange: '15:45-17:05'),
+    ScheduleSlot(label: '11-12节', sections: [11, 12], timeRange: '18:15-19:35'),
   ];
+
+  static const fallback = defaults;
+
+  /// Resolves a section range from the built-in table. A single section uses
+  /// the full row, so a lone `(3-3节)` still gets 10:10-11:30 before it is
+  /// merged with its `(4-4节)` sibling.
+  static String defaultRangeFor(List<int> sections) {
+    if (sections.isEmpty) return '';
+    final first = sections.reduce((a, b) => a < b ? a : b);
+    final last = sections.reduce((a, b) => a > b ? a : b);
+    ScheduleSlot? startSlot;
+    ScheduleSlot? endSlot;
+    for (final slot in defaults) {
+      if (slot.sections.contains(first)) startSlot = slot;
+      if (slot.sections.contains(last)) endSlot = slot;
+    }
+    // Sections beyond the six rows still get a deterministic non-empty clock:
+    // the next default row, or the last row for late classes.
+    startSlot ??= defaults.firstWhere(
+      (slot) => slot.sections.last >= first,
+      orElse: () => defaults.last,
+    );
+    endSlot ??= defaults.firstWhere(
+      (slot) => slot.sections.first >= last,
+      orElse: () => defaults.last,
+    );
+    final start = startSlot.timeRange.split('-');
+    final end = endSlot.timeRange.split('-');
+    return '${start.first.trim()}-${end.last.trim()}';
+  }
+
+  /// Keeps the school's rows and labels where possible, fills empty times
+  /// from the built-in table and appends any missing default rows (notably
+  /// 11-12) so every imported course has a visible, timed row.
+  static List<ScheduleSlot> withDefaults(List<ScheduleSlot>? source) {
+    if (source == null || source.isEmpty) return defaults;
+    final result = <ScheduleSlot>[];
+    final covered = <int>{};
+    for (final slot in source) {
+      if (slot.sections.isEmpty) continue;
+      final time = slot.timeRange.trim().isNotEmpty
+          ? slot.timeRange.trim()
+          : defaultRangeFor(slot.sections);
+      result.add(
+        ScheduleSlot(
+          label: slot.label,
+          sections: slot.sections,
+          timeRange: time,
+        ),
+      );
+      covered.addAll(slot.sections);
+    }
+    for (final slot in defaults) {
+      if (slot.sections.every(covered.contains)) continue;
+      result.add(slot);
+      covered.addAll(slot.sections);
+    }
+    return result;
+  }
 
   static String rangeFor(List<ScheduleSlot> slots, List<int> sections) {
     if (sections.isEmpty) return '';
-    final first = slots
+    final source = withDefaults(slots);
+    final first = source
         .where((s) => s.sections.contains(sections.first))
         .firstOrNull;
-    final last = slots
+    final last = source
         .where((s) => s.sections.contains(sections.last))
         .firstOrNull;
     final start = first?.timeRange.split('-');
     final end = last?.timeRange.split('-');
     if (start == null || end == null || start.length != 2 || end.length != 2) {
-      return '';
+      return defaultRangeFor(sections);
     }
-    return '${start.first.trim()}-${end.last.trim()}';
+    final range = '${start.first.trim()}-${end.last.trim()}';
+    return range == '-' ? defaultRangeFor(sections) : range;
   }
 
   Map<String, dynamic> toJson() => {
@@ -77,6 +142,28 @@ class ScheduleData {
 
   /// Keep the semester navigable when hiding or moving its final lesson.
   final int weekCount;
+
+  ScheduleData copyWith({
+    String? semester,
+    String? timeModeId,
+    List<String>? weekdays,
+    List<ScheduleSlot>? slots,
+    List<Course>? courses,
+    List<String>? notes,
+    DateTime? fetchedAt,
+    int? currentWeekHint,
+    int? weekCount,
+  }) => ScheduleData(
+    semester: semester ?? this.semester,
+    timeModeId: timeModeId ?? this.timeModeId,
+    weekdays: weekdays ?? this.weekdays,
+    slots: slots ?? this.slots,
+    courses: courses ?? this.courses,
+    notes: notes ?? this.notes,
+    fetchedAt: fetchedAt ?? this.fetchedAt,
+    currentWeekHint: currentWeekHint ?? this.currentWeekHint,
+    weekCount: weekCount ?? this.weekCount,
+  );
 
   int get maxWeek {
     var max = weekCount;

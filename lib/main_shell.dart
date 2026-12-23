@@ -1,5 +1,32 @@
 part of 'app.dart';
 
+bool get _usesNativeTabBar =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// One main destination: Flutter icons for the non-iOS fallback and rail, plus
+/// the SF Symbol used by the native iOS tab bar.
+class _MainDestination {
+  const _MainDestination({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.symbol,
+    this.fallbackSymbols = const <String>[],
+    this.selectedSymbol,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData active;
+
+  /// Preferred SF Symbol. SF Symbols are not all available on every supported
+  /// iOS version, so each item also carries older fallbacks the native side
+  /// tries in order before falling back to a generic circle.
+  final String symbol;
+  final List<String> fallbackSymbols;
+  final String? selectedSymbol;
+}
+
 class _MainShell extends StatefulWidget {
   const _MainShell({super.key, required this.destination, required this.now});
 
@@ -27,31 +54,41 @@ class _MainShellState extends State<_MainShell>
   _MainTab _scheduleTab = _MainTab.today;
   double _motionDirection = 0;
   bool _reduceMotion = false;
-  static const _items = {
-    _MainTab.today: (
+  static const _items = <_MainTab, _MainDestination>{
+    _MainTab.today: _MainDestination(
       label: '今日课表',
       icon: Icons.today_outlined,
       active: Icons.today_rounded,
+      symbol: 'calendar.day.timeline.left',
+      fallbackSymbols: ['calendar.badge.clock', 'calendar'],
     ),
-    _MainTab.week: (
+    _MainTab.week: _MainDestination(
       label: '课表',
       icon: Icons.grid_view_outlined,
       active: Icons.grid_view_rounded,
+      symbol: 'calendar',
     ),
-    _MainTab.study: (
+    _MainTab.study: _MainDestination(
       label: '学习',
       icon: Icons.menu_book_outlined,
       active: Icons.menu_book_rounded,
+      symbol: 'book',
+      selectedSymbol: 'book.fill',
     ),
-    _MainTab.campus: (
+    _MainTab.campus: _MainDestination(
       label: '校园',
       icon: Icons.account_balance_outlined,
       active: Icons.account_balance_rounded,
+      symbol: 'building.columns',
+      fallbackSymbols: ['building'],
+      selectedSymbol: 'building.columns.fill',
     ),
-    _MainTab.settings: (
+    _MainTab.settings: _MainDestination(
       label: '设置',
       icon: Icons.settings_outlined,
       active: Icons.settings_rounded,
+      symbol: 'gearshape',
+      selectedSymbol: 'gearshape.fill',
     ),
   };
 
@@ -239,41 +276,26 @@ class _MainShellState extends State<_MainShell>
     final destination = _items[item]!;
     final colors = theme.colorScheme;
     final foreground = selected ? colors.primary : colors.onSurfaceVariant;
+    // The bottom bar is icon-only. The destination name stays available to
+    // VoiceOver (and to the widget tests) through the Semantics label.
     return Semantics(
+      label: destination.label,
       selected: selected,
       button: true,
       child: InkWell(
         key: ValueKey('main-${item.name}'),
         customBorder: const StadiumBorder(),
         onTap: () => _select(item),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                height: 34,
-                child: Center(
-                  child: LiquidSparkIcon(
-                    icon: selected ? destination.active : destination.icon,
-                    selected: selected,
-                    color: foreground,
-                    size: 23,
-                    reduceMotion: _reduceMotion,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                destination.label,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontSize: 11.7,
-                  color: foreground,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-                ),
-              ),
-            ],
+        child: SizedBox(
+          height: 48,
+          child: Center(
+            child: LiquidSparkIcon(
+              icon: selected ? destination.active : destination.icon,
+              selected: selected,
+              color: foreground,
+              size: 24,
+              reduceMotion: _reduceMotion,
+            ),
           ),
         ),
       ),
@@ -282,6 +304,35 @@ class _MainShellState extends State<_MainShell>
 
   Widget _bottomBar(BuildContext context, _MainTab tab) {
     final theme = Theme.of(context);
+    if (_usesNativeTabBar) {
+      final colors = theme.colorScheme;
+      final highContrast = MediaQuery.highContrastOf(context);
+      return ValueListenableBuilder<bool>(
+        valueListenable: liquidGlassEnabled,
+        builder: (context, glassEnabled, _) => NativeTabBar(
+          items: [
+            for (final MapEntry(key: item, value: destination)
+                in _items.entries)
+              NativeTabItem(
+                id: item.name,
+                label: destination.label,
+                symbol: destination.symbol,
+                fallbackSymbols: destination.fallbackSymbols,
+                selectedSymbol: destination.selectedSymbol,
+              ),
+          ],
+          index: tab.index,
+          onSelected: (index) => _select(_MainTab.values[index]),
+          selectedColor: colors.primary,
+          unselectedColor: colors.onSurfaceVariant,
+          backgroundColor: colors.surfaceContainerLowest,
+          brightness: theme.brightness,
+          // System Liquid Glass stays on by default; the app's glass switch,
+          // high contrast and Reduce Motion ask UIKit for an opaque bar.
+          glassEnabled: glassEnabled && !highContrast && !_reduceMotion,
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(15, 0, 15, 10),

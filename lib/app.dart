@@ -28,7 +28,6 @@ import 'features/settings/settings_screen.dart';
 import 'features/settings/usage_preferences.dart';
 import 'features/setup/setup_screen.dart';
 import 'features/study/study_screen.dart';
-import 'features/update/update_preferences.dart';
 import 'theme/app_theme.dart';
 import 'theme/liquid_glass.dart';
 import 'theme/liquid_navigation.dart';
@@ -74,7 +73,6 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   final _taskShares = TaskShareReceiver();
   Timer? _morningSync;
   int? _lastRevision;
-  bool _openedFromShortcut = false;
 
   void _onIdentityChanged() {
     if (_lastRevision == widget.store.revision) return;
@@ -147,13 +145,6 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     } catch (_) {}
     if (widget.store.isConfigured) {
       _refreshScheduleSilently(reload: false);
-      final context = _navigatorKey.currentState?.overlay?.context;
-      if (!_openedFromShortcut &&
-          !_taskShares.busy &&
-          context != null &&
-          context.mounted) {
-        await checkAutomaticUpdate(context).catchError((_) {});
-      }
     }
   }
 
@@ -203,7 +194,6 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
 
   void _applyWidgetUri(Uri? uri) {
     if (uri?.scheme != 'newclass') return;
-    _openedFromShortcut = true;
     final previous = _destination.value;
     _destination.value = switch (uri!.host) {
       'electricity' => (main: _MainTab.today, campus: previous.campus),
@@ -212,8 +202,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       'study' => (main: _MainTab.study, campus: previous.campus),
       'week' => (main: _MainTab.week, campus: previous.campus),
       'pickup' => (main: _MainTab.campus, campus: CampusTab.overview),
-      'settings' ||
-      'update' => (main: _MainTab.settings, campus: previous.campus),
+      'settings' => (main: _MainTab.settings, campus: previous.campus),
       _ => previous,
     };
     if (uri.host == 'identity') {
@@ -227,13 +216,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       });
     }
     if (!widget.store.isConfigured) return;
-    if (const {
-      'calendar',
-      'changes',
-      'tasks',
-      'update',
-      'cat',
-    }.contains(uri.host)) {
+    if (const {'calendar', 'changes', 'tasks', 'cat'}.contains(uri.host)) {
       unawaited(_openPlanner(uri.host));
     }
   }
@@ -242,11 +225,6 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     await widget.store.reloadCaches();
     final navigator = _navigatorKey.currentState;
     if (!mounted || navigator == null || !widget.store.isConfigured) return;
-    final overlay = navigator.overlay;
-    if (host == 'update') {
-      if (overlay != null) await openUpdateCenter(overlay.context);
-      return;
-    }
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => switch (host) {

@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/schedule/schedule_preferences.dart';
 import '../../core/widgets/widget_options.dart';
-import '../../data/update_service.dart';
 import '../../theme/background_settings.dart';
 import '../../theme/palette.dart';
 import '../schedule/cat_profile.dart';
@@ -14,16 +13,14 @@ enum BackupItem {
   appearance('主题、首页布局与背景调节'),
   preferences('课表显示与作息'),
   widgets('桌面组件默认设置'),
-  cat('猫咪昵称与开关'),
-  updates('自动更新检查与下载线路');
+  cat('猫咪昵称与开关');
 
   const BackupItem(this.label);
   final String label;
 
   // Preserve the complete wire schema when reading codes from another OS.
   bool get supported =>
-      defaultTargetPlatform != TargetPlatform.iOS ||
-      (this != widgets && this != updates);
+      defaultTargetPlatform != TargetPlatform.iOS || this != widgets;
 
   static Iterable<BackupItem> get available => values.where((i) => i.supported);
 }
@@ -81,6 +78,7 @@ final class BackupData {
       _check(settings.isNotEmpty);
       // Older v1 codes can include retired settings. Never re-export them.
       settings.remove('reminders');
+      settings.remove('updates');
       for (final entry in settings.entries) {
         final item = BackupItem.values.byName(entry.key);
         final value = entry.value as _Json;
@@ -95,10 +93,6 @@ final class BackupData {
             _fields(value, {'nickname', 'enabled'});
             CatProfile.fromJson({...value, 'role': 'ginger', 'rewarded': []});
             _check(!(value['nickname'] as String).contains(RegExp(r'[/\\]')));
-          case BackupItem.updates:
-            _fields(value, {'automatic', 'route'});
-            _check(value['automatic'] is bool);
-            _check(UpdateRoute.values.any((r) => r.host == value['route']));
         }
         items.add(item);
       }

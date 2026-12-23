@@ -75,9 +75,6 @@ flutter:
   assets:
     - assets/campus_map.webp
 
-  shaders:
-    - shaders/liquid_glass.frag
-
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
 

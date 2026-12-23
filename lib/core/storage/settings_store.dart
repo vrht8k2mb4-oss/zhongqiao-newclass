@@ -13,6 +13,7 @@ import '../models/room_ref.dart';
 import '../schedule/schedule_archive.dart';
 import '../schedule/schedule_changes.dart';
 import '../schedule/schedule_conflicts.dart';
+import '../schedule/delete_all_backup.dart';
 import '../schedule/schedule_edits.dart';
 import '../schedule/schedule_preferences.dart';
 import '../schedule/sync_window.dart';
@@ -86,6 +87,19 @@ class RefreshLease {
   final int revision;
 }
 
+class _ImportedTerm {
+  const _ImportedTerm({
+    this.semesterId,
+    this.start,
+    this.end,
+    this.totalWeeks,
+  });
+  final String? semesterId;
+  final DateTime? start;
+  final DateTime? end;
+  final int? totalWeeks;
+}
+
 /// A confirmation applies only to the exact school snapshots that were shown.
 class ScheduleReviewRequired implements Exception {
   ScheduleReviewRequired._(this.previous, this.incoming, this.revision)
@@ -131,6 +145,9 @@ class SettingsStore extends ChangeNotifier {
   static const scheduleKey = 'cache.schedule';
   static const semesterStartKey = 'settings.semester_start';
   static const semesterStartForKey = 'settings.semester_start_for';
+  static const importedSemesterKey = 'settings.imported_semester';
+  static const importedSemesterEndKey = 'settings.imported_semester_end';
+  static const importedSemesterWeeksKey = 'settings.imported_semester_weeks';
   static const scheduleAutoSyncAttemptKey = 'cache.schedule_auto_sync_attempt';
   static const scheduleAutoSyncInterval = Duration(hours: 24);
 
@@ -144,6 +161,10 @@ class SettingsStore extends ChangeNotifier {
   ElectricityBalance? balance;
   ScheduleData? schedule;
   DateTime? semesterStart;
+  String? importedSemesterId;
+  DateTime? semesterEnd;
+  int? semesterTotalWeeks;
+  DeleteAllBackup? deleteAllBackup;
 
   // Shanghai Zhongqiao's electricity is read in a WeChat mini program, so the
   // timetable no longer depends on a dorm room number.
@@ -238,6 +259,24 @@ class SettingsStore extends ChangeNotifier {
 
   String get _accountHash => sha256.convert(utf8.encode(account)).toString();
   ScheduleData? _readOriginal() => readSchedule(_prefs, owner: _accountHash);
+
+  String get deleteAllBackupKey =>
+      'schedule.delete_all_backup.$_accountHash';
+
+  void _loadDeleteAllBackup() {
+    final raw = _prefs.getString(deleteAllBackupKey);
+    if (raw == null || raw.isEmpty) {
+      deleteAllBackup = null;
+      return;
+    }
+    try {
+      deleteAllBackup = DeleteAllBackup.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      deleteAllBackup = null;
+    }
+  }
 
   String get _termHash {
     final semester = originalSchedule?.semester ?? _localTerm;
@@ -357,7 +396,7 @@ class SettingsStore extends ChangeNotifier {
   }
 
   ScheduleData _emptyTerm() => ScheduleData(
-    semester: _localTerm,
+    semester: importedSemesterId ?? _localTerm,
     timeModeId: '',
     weekdays: ScheduleData.weekdayNames,
     slots: ScheduleSlot.fallback,
@@ -420,8 +459,20 @@ class SettingsStore extends ChangeNotifier {
     );
   }
 
-  ScheduleData _effectiveSchedule(ScheduleData base, ScheduleEdits value) =>
-      schedulePreferences.apply(value.apply(base, semesterStart: semesterStart));
+  ScheduleData _effectiveSchedule(ScheduleData base, ScheduleEdits value) {
+    var merged = schedulePreferences.apply(
+      value.apply(base, semesterStart: semesterStart),
+    );
+    final weeks = semesterTotalWeeks;
+    if (weeks != null &&
+        weeks > 0 &&
+        merged.weekCount != weeks &&
+        (importedSemesterId == null ||
+            importedSemesterId == merged.semester)) {
+      merged = merged.copyWith(weekCount: weeks);
+    }
+    return merged;
+  }
 
   ScheduleData previewEdits(ScheduleEdits value) =>
       _effectiveSchedule(originalSchedule ?? _emptyTerm(), value);
@@ -431,11 +482,146 @@ class SettingsStore extends ChangeNotifier {
 
   Future<void> saveEdits(ScheduleEdits value) => _saveEdits(value, undo: false);
 
+  List<ScheduleSlot> get effectiveSlots =>
+      schedule?.slots ?? schedulePreferences.slotsFor(originalSchedule);
+
+  /// Historical records may still have an empty time. This counts the visible
+  /// series before effective bell-time enrichment so the user can persist the
+  /// inferred times once.
+  int get missingTimeCount {
+    return edits.missingTimeCount(originalSchedule);
+  }
+
+  Future<int> backfillMissingTimes() async {
+    final count = missingTimeCount;
+    if (count == 0) return 0;
+    final next = edits.backfillEmptyTimes(
+      originalSchedule,
+      effectiveSlots,
+    );
+    if (identical(next, edits)) return 0;
+    await _saveEdits(next, undo: false);
+    return count;
+  }
+
+  /// Atomically removes every visible course. School series are hidden through
+  /// one edits snapshot and local additions/overrides are cleared in the same
+  /// write; the previous state is saved locally first so it can be undone or
+  /// restored later from Settings.
+  Future<int> deleteAllCourses() => _write(() async {
+    if (!_current) throw StateError('教务账号已更改');
+    _reloadSchedule();
+    final current = schedule;
+    if (current == null || current.courses.isEmpty) return 0;
+    final count = current.courses.length;
+    final backup = DeleteAllBackup(
+      createdAt: DateTime.now(),
+      courseCount: count,
+      originalSchedule: originalSchedule,
+      edits: edits,
+      semesterStart: semesterStart,
+      semesterEnd: semesterEnd,
+      importedSemesterId: importedSemesterId,
+      semesterTotalWeeks: semesterTotalWeeks,
+    );
+    await _prefs.setString(
+      deleteAllBackupKey,
+      jsonEncode(backup.toJson()),
+    );
+    deleteAllBackup = backup;
+    final series = edits.series(originalSchedule);
+    final hidden = <String>{
+      for (final id in series.keys)
+        if (!edits.added.containsKey(id)) id,
+    };
+    final next = ScheduleEdits.hiddenOnly(hidden);
+    final key = scheduleEditsKey;
+    if (next.isEmpty) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setString(key, jsonEncode(next.toJson()));
+    }
+    if (_undo.length >= 20) _undo.removeAt(0);
+    _undo.add(edits);
+    _mergeSchedule();
+    await _persistTerm();
+    await _publishSchedule();
+    notifyListeners();
+    return count;
+  });
+
+  /// Restores the snapshot created by [deleteAllCourses]. Returns false when
+  /// no readable backup exists for the current account.
+  Future<bool> restoreDeleteAllBackup() => _write(() async {
+    if (!_current) throw StateError('教务账号已更改');
+    final key = deleteAllBackupKey;
+    final raw = _prefs.getString(key);
+    if (raw == null || raw.isEmpty) {
+      deleteAllBackup = null;
+      return false;
+    }
+    final DeleteAllBackup backup;
+    try {
+      backup = DeleteAllBackup.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      deleteAllBackup = null;
+      return false;
+    }
+    if (backup.originalSchedule != null) {
+      await writeSchedule(
+        _prefs,
+        backup.originalSchedule!,
+        owner: _accountHash,
+      );
+    } else {
+      await _prefs.remove(scheduleKey);
+    }
+    // The edits key depends on the restored term, so temporarily restore the
+    // snapshot before computing it.
+    originalSchedule = backup.originalSchedule;
+    final editsKey = scheduleEditsKey;
+    if (backup.edits.isEmpty) {
+      await _prefs.remove(editsKey);
+    } else {
+      await _prefs.setString(editsKey, jsonEncode(backup.edits.toJson()));
+    }
+    semesterStart = backup.semesterStart;
+    semesterEnd = backup.semesterEnd;
+    importedSemesterId = backup.importedSemesterId;
+    semesterTotalWeeks = backup.semesterTotalWeeks;
+    await _prefs.remove(semesterStartKey);
+    await _prefs.remove(semesterStartForKey);
+    await _prefs.remove(importedSemesterKey);
+    await _prefs.remove(importedSemesterEndKey);
+    await _prefs.remove(importedSemesterWeeksKey);
+    if (semesterStart != null) {
+      await _prefs.setString(semesterStartKey, semesterStart!.toIso8601String());
+      await _prefs.setString(semesterStartForKey, backup.semester);
+    }
+    await _persistImportedTerm();
+    _scheduleSource = _editsSource = _preferencesSource = null;
+    _loadPreferences();
+    _loadImportedTerm();
+    _reloadSchedule();
+    await _persistTerm();
+    await _prefs.remove(key);
+    deleteAllBackup = null;
+    await _publishSchedule();
+    notifyListeners();
+    return true;
+  });
+
   Future<void> undoScheduleEdit() async {
     if (_undo.isNotEmpty) await _saveEdits(_undo.last, undo: true);
   }
 
-  Future<void> _saveEdits(ScheduleEdits value, {required bool undo}) {
+  Future<void> _saveEdits(
+    ScheduleEdits value, {
+    required bool undo,
+    _ImportedTerm? importedTerm,
+  }) {
     final key = scheduleEditsKey;
     final previous = edits;
     return _write(() async {
@@ -460,6 +646,24 @@ class SettingsStore extends ChangeNotifier {
           }
         }
       }
+      if (importedTerm != null) {
+        if (importedTerm.start != null &&
+            semesterStart != null &&
+            !_sameDay(semesterStart!, importedTerm.start!) &&
+            (previous.adjustments.isNotEmpty || value.adjustments.isNotEmpty)) {
+          throw StateError('请先撤销已有调休安排，再应用图片中的学期日期');
+        }
+        final id = importedTerm.semesterId?.trim() ?? '';
+        if (id.isNotEmpty) importedSemesterId = id;
+        if (importedTerm.start != null) {
+          semesterStart = SemesterCalendar.mondayOf(importedTerm.start!);
+        }
+        if (importedTerm.end != null) semesterEnd = importedTerm.end;
+        if (importedTerm.totalWeeks != null && importedTerm.totalWeeks! > 0) {
+          semesterTotalWeeks = importedTerm.totalWeeks;
+        }
+        await _persistImportedTerm();
+      }
       if (value.isEmpty) {
         await _prefs.remove(key);
       } else {
@@ -476,6 +680,53 @@ class SettingsStore extends ChangeNotifier {
       await _publishSchedule();
       notifyListeners();
     });
+  }
+
+  Future<void> saveImportedEdits(
+    ScheduleEdits value, {
+    String? semesterId,
+    DateTime? semesterStart,
+    DateTime? semesterEnd,
+    int? totalWeeks,
+  }) => _saveEdits(
+    value,
+    undo: false,
+    importedTerm: _ImportedTerm(
+      semesterId: semesterId,
+      start: semesterStart,
+      end: semesterEnd,
+      totalWeeks: totalWeeks,
+    ),
+  );
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  void _loadImportedTerm() {
+    importedSemesterId = _prefs.getString(importedSemesterKey);
+    semesterEnd = DateTime.tryParse(
+      _prefs.getString(importedSemesterEndKey) ?? '',
+    );
+    semesterTotalWeeks = _prefs.getInt(importedSemesterWeeksKey);
+  }
+
+  Future<void> _persistImportedTerm() async {
+    if (semesterStart case final DateTime start) {
+      await _prefs.setString(semesterStartKey, start.toIso8601String());
+      await _prefs.setString(
+        semesterStartForKey,
+        importedSemesterId ?? originalSchedule?.semester ?? schedule?.semester ?? '',
+      );
+    }
+    if (importedSemesterId case final String id when id.isNotEmpty) {
+      await _prefs.setString(importedSemesterKey, id);
+    }
+    if (semesterEnd case final DateTime end) {
+      await _prefs.setString(importedSemesterEndKey, end.toIso8601String());
+    }
+    if (semesterTotalWeeks case final int weeks when weeks > 0) {
+      await _prefs.setInt(importedSemesterWeeksKey, weeks);
+    }
   }
 
   Future<void> saveSchedulePreferences(SchedulePreferences value) {
@@ -496,6 +747,8 @@ class SettingsStore extends ChangeNotifier {
   }
 
   void _reloadSchedule() {
+    _loadImportedTerm();
+    _loadDeleteAllBackup();
     // Preserve object identity while an editor or detail sheet is open if an
     // unrelated cache refresh has not actually changed the timetable.
     final source = (_accountHash, _prefs.get(scheduleKey), scheduleEditsKey);
@@ -542,6 +795,8 @@ class SettingsStore extends ChangeNotifier {
     }
     _revision = _prefs.getInt(_identityRevision) ?? 0;
     roomNo = readRoomNo(_prefs);
+    _loadImportedTerm();
+    _loadDeleteAllBackup();
     _loadElectricity();
     _undo.clear();
     _reloadSchedule();
@@ -768,6 +1023,7 @@ class SettingsStore extends ChangeNotifier {
     if (switched) {
       _loadPreferences();
       _loadArchives();
+      _loadDeleteAllBackup();
     }
     this.password = password;
     if (this.roomNo != trimmedRoom) {
@@ -888,8 +1144,14 @@ class SettingsStore extends ChangeNotifier {
     edits = const ScheduleEdits();
     schedule = null;
     semesterStart = null;
+    importedSemesterId = null;
+    semesterEnd = null;
+    semesterTotalWeeks = null;
     await _prefs.remove(semesterStartKey);
     await _prefs.remove(semesterStartForKey);
+    await _prefs.remove(importedSemesterKey);
+    await _prefs.remove(importedSemesterEndKey);
+    await _prefs.remove(importedSemesterWeeksKey);
     await widgets?.setError(schedule: true, failed: false);
     await _publishSchedule();
     await _prefs.remove(scheduleKey);

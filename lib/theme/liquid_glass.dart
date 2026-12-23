@@ -1,21 +1,37 @@
-// Glass effect and icon animation adapted from lixiangguo198, NewClass PR #1.
+// Native Liquid Glass backdrop and the glass icon animation.
+//
+// iOS 26+: `LiquidGlass` hosts Apple's Liquid Glass material — UIKit's
+// `UIGlassEffect` in a `UIVisualEffectView`, the system material behind
+// SwiftUI's `.glassEffect` — in a platform view behind the Flutter child, so
+// scrolling content is blurred and refracted by the system itself. iOS 15–25
+// uses the system `.systemUltraThinMaterial`; Reduce Transparency, high
+// contrast, reduced motion and the "液态玻璃" switch fall back to an opaque
+// surface. Other platforms keep a Flutter `BackdropFilter` material fallback.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'appearance.dart';
 
-Future<ui.FragmentProgram?> _loadProgram() async {
-  try {
-    return await ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag');
-  } catch (_) {
-    return null;
-  }
-}
+// `main_shell.dart` is a part of `app.dart` and may not add imports there, so
+// the native tab bar is re-exported through this already-imported library.
+export '../core/widgets/native_tab_bar.dart' show NativeTabBar, NativeTabItem;
 
-// Lazily shared by all bars, without delaying the first frame.
-final _program = _loadProgram();
+bool get _isAppleMobile =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// How much of the system glass material a [LiquidGlass] asks for.
+enum LiquidGlassStyle {
+  /// Cards, rails and tab bars: the system's regular glass.
+  regular,
+
+  /// Lightweight controls over rich content: the more transparent variant.
+  clear,
+}
 
 class LiquidGlass extends StatelessWidget {
   const LiquidGlass({
@@ -26,260 +42,116 @@ class LiquidGlass extends StatelessWidget {
     this.blur = 14,
     this.refraction = 1,
     this.shadow = true,
+    this.style = LiquidGlassStyle.regular,
   });
 
   final Widget child;
   final BorderRadius borderRadius;
   final EdgeInsetsGeometry? padding;
+
+  /// Blur radius for the non-iOS material fallback. Native iOS glass uses the
+  /// system material and ignores this.
   final double blur;
+
+  /// Kept for source compatibility with the old shader-based glass; native
+  /// glass supplies its own refraction.
   final double refraction;
+
+  /// Shadow for the non-iOS fallback. Native iOS glass draws its own edge.
   final bool shadow;
 
+  /// `regular` for cards/bars, `clear` for lightweight controls.
+  final LiquidGlassStyle style;
+
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final dark = colors.brightness == Brightness.dark;
-    final radius =
-        borderRadius.topLeft.x * MediaQuery.devicePixelRatioOf(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: borderRadius,
-        boxShadow: shadow
-            ? [
-                BoxShadow(
-                  color: colors.shadow.withValues(alpha: dark ? .32 : .14),
-                  blurRadius: 22,
-                  offset: const Offset(0, 8),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: ValueListenableBuilder<bool>(
-          valueListenable: liquidGlassEnabled,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
-          ),
-          builder: (context, enabled, content) {
-            Widget solid() => ColoredBox(
-              color: colors.surfaceContainerLowest,
-              child: content!,
-            );
-            if (!enabled ||
-                !ui.ImageFilter.isShaderFilterSupported ||
-                MediaQuery.highContrastOf(context)) {
-              return solid();
-            }
-            return FutureBuilder<ui.FragmentProgram?>(
-              future: _program,
-              builder: (context, snapshot) {
-                final program = snapshot.data;
-                if (program == null) return solid();
-                return _GlassFilter(
-                  key: ValueKey((radius, dark, blur, refraction)),
-                  program: program,
-                  radius: radius,
-                  dark: dark,
-                  blur: blur,
-                  refraction: refraction,
-                  child: CustomPaint(
-                    foregroundPainter: _LiquidRimPainter(
-                      borderRadius: borderRadius,
-                      dark: dark,
-                      accent: colors.primary,
-                    ),
-                    child: ColoredBox(
-                      color:
-                          (dark ? colors.surfaceContainerLowest : Colors.white)
-                              .withValues(alpha: .15),
-                      child: content!,
-                    ),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final solidColor = colors.surfaceContainerLowest;
+    final content = Material(
+      type: MaterialType.transparency,
+      child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
+    );
+
+    Widget solid() => ClipRRect(
+      borderRadius: borderRadius,
+      child: ColoredBox(color: solidColor, child: content),
+    );
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: liquidGlassEnabled,
+      child: content,
+      builder: (context, enabled, content) {
+        // Glass off, high contrast and Reduce Motion must all stay readable and
+        // must not create a backdrop filter or a platform view.
+        if (!enabled || highContrast || reduceMotion) return solid();
+
+        if (_isAppleMobile) {
+          final radius = borderRadius.topLeft.x;
+          return Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Positioned.fill(
+                child: UiKitView(
+                  key: ValueKey<String>(
+                    'liquid-glass-$radius-${style.name}-$dark-'
+                    '${solidColor.toARGB32()}',
                   ),
-                );
-              },
-            );
-          },
-        ),
-      ),
+                  viewType: 'newclass/liquid_glass',
+                  layoutDirection: Directionality.of(context),
+                  creationParams: <String, Object?>{
+                    'radius': radius,
+                    'style': style.name,
+                    'brightness': dark ? 'dark' : 'light',
+                    'fallbackColor': solidColor.toARGB32(),
+                  },
+                  creationParamsCodec: const StandardMessageCodec(),
+                  // Decorative only: the Flutter child above keeps every
+                  // gesture, and the page underneath keeps its touches.
+                  hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                ),
+              ),
+              ClipRRect(borderRadius: borderRadius, child: content!),
+            ],
+          );
+        }
+
+        // Non-iOS: one Flutter blur with a theme tint. This is the material
+        // fallback for Android/desktop/web, not an imitation of iOS 26 glass.
+        final tint = dark
+            ? colors.surfaceContainerHighest.withValues(alpha: .62)
+            : colors.surfaceContainerLowest.withValues(alpha: .78);
+        final panel = ClipRRect(
+          borderRadius: borderRadius,
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(
+              sigmaX: blur,
+              sigmaY: blur,
+              tileMode: TileMode.mirror,
+            ),
+            child: ColoredBox(color: tint, child: content!),
+          ),
+        );
+        if (!shadow) return panel;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            boxShadow: [
+              BoxShadow(
+                color: colors.shadow.withValues(alpha: dark ? .30 : .13),
+                blurRadius: 20,
+                offset: const Offset(0, 7),
+              ),
+            ],
+          ),
+          child: panel,
+        );
+      },
     );
   }
-}
-
-// The key changes only when filter parameters change. Keep the shader out of
-// the animation rebuild path and release the native handle with the filter.
-class _GlassFilter extends StatefulWidget {
-  const _GlassFilter({
-    super.key,
-    required this.program,
-    required this.radius,
-    required this.dark,
-    required this.blur,
-    required this.refraction,
-    required this.child,
-  });
-  final ui.FragmentProgram program;
-  final double radius;
-  final bool dark;
-  final double blur;
-  final double refraction;
-  final Widget child;
-
-  @override
-  State<_GlassFilter> createState() => _GlassFilterState();
-}
-
-class _GlassFilterState extends State<_GlassFilter> {
-  ui.FragmentShader? _shader;
-  ui.ImageFilter? _filter;
-
-  @override
-  void initState() {
-    super.initState();
-    try {
-      final shader = _shader = widget.program.fragmentShader();
-      // Impeller supplies the texture dimensions in the first two floats.
-      shader
-        ..setFloat(2, widget.radius)
-        ..setFloat(3, widget.dark ? 1 : 0)
-        ..setFloat(4, widget.refraction);
-      _filter = ui.ImageFilter.compose(
-        outer: ui.ImageFilter.shader(
-          shader,
-          filterQuality: FilterQuality.medium,
-        ),
-        inner: ui.ImageFilter.blur(
-          sigmaX: widget.blur,
-          sigmaY: widget.blur,
-          tileMode: TileMode.mirror,
-        ),
-      );
-    } catch (_) {
-      _shader?.dispose();
-      _shader = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _shader?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final filter = _filter;
-    if (filter == null) {
-      return ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerLowest,
-        child: widget.child,
-      );
-    }
-    return BackdropFilter(filter: filter, child: widget.child);
-  }
-}
-
-class _LiquidRimPainter extends CustomPainter {
-  const _LiquidRimPainter({
-    required this.borderRadius,
-    required this.dark,
-    required this.accent,
-  });
-
-  final BorderRadius borderRadius;
-  final bool dark;
-  final Color accent;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rr = borderRadius.toRRect(rect);
-
-    canvas.save();
-    canvas.clipRRect(rr);
-
-    final sheen = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      stops: const [0.0, 0.34, 1.0],
-      colors: [
-        Colors.white.withValues(alpha: dark ? 0.13 : 0.28),
-        Colors.white.withValues(alpha: 0.0),
-        Colors.white.withValues(alpha: 0.0),
-      ],
-    ).createShader(rect);
-    canvas.drawRect(rect, Paint()..shader = sheen);
-
-    final glare = RadialGradient(
-      center: const Alignment(-0.82, -1.0),
-      radius: 0.9,
-      colors: [
-        Colors.white.withValues(alpha: dark ? 0.14 : 0.32),
-        Colors.white.withValues(alpha: 0.0),
-      ],
-    ).createShader(rect);
-    canvas.drawRect(rect, Paint()..shader = glare);
-
-    final caustic = RadialGradient(
-      center: const Alignment(0.95, 1.05),
-      radius: 0.85,
-      colors: [
-        accent.withValues(alpha: dark ? 0.18 : 0.16),
-        Colors.transparent,
-      ],
-    ).createShader(rect);
-    canvas.drawRect(rect, Paint()..shader = caustic);
-
-    canvas.restore();
-
-    final rim = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.25
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        stops: const [0.0, 0.46, 1.0],
-        colors: dark
-            ? [
-                Colors.white.withValues(alpha: 0.56),
-                Colors.white.withValues(alpha: 0.10),
-                accent.withValues(alpha: 0.38),
-              ]
-            : [
-                Colors.white.withValues(alpha: 0.96),
-                Colors.white.withValues(alpha: 0.34),
-                Colors.white.withValues(alpha: 0.84),
-              ],
-      ).createShader(rect);
-    canvas.drawRRect(rr.deflate(0.6), rim);
-
-    final inner = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: dark
-            ? [
-                Colors.white.withValues(alpha: 0.20),
-                Colors.transparent,
-                accent.withValues(alpha: 0.20),
-              ]
-            : [
-                Colors.white.withValues(alpha: 0.62),
-                Colors.transparent,
-                accent.withValues(alpha: 0.24),
-              ],
-      ).createShader(rect);
-    canvas.drawRRect(rr.deflate(1.9), inner);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LiquidRimPainter old) =>
-      old.dark != dark ||
-      old.borderRadius != borderRadius ||
-      old.accent != accent;
 }
 
 class LiquidSparkIcon extends StatefulWidget {

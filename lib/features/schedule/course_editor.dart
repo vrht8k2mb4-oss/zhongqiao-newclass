@@ -5,6 +5,10 @@ Future<bool> saveScheduleEdits(
   ScheduleEdits edits, {
   String? move,
   String? adjustmentWarning,
+  String? semesterId,
+  DateTime? semesterStart,
+  DateTime? semesterEnd,
+  int? semesterTotalWeeks,
 }) async {
   final store = context.read<SettingsStore>();
   final before = store.edits;
@@ -46,7 +50,22 @@ Future<bool> saveScheduleEdits(
   }
   try {
     if (before != store.edits) throw StateError('课表已变化');
-    await store.saveEdits(edits);
+    final hasTerm =
+        (semesterId != null && semesterId.trim().isNotEmpty) ||
+        semesterStart != null ||
+        semesterEnd != null ||
+        semesterTotalWeeks != null;
+    if (hasTerm) {
+      await store.saveImportedEdits(
+        edits,
+        semesterId: semesterId,
+        semesterStart: semesterStart,
+        semesterEnd: semesterEnd,
+        totalWeeks: semesterTotalWeeks,
+      );
+    } else {
+      await store.saveEdits(edits);
+    }
     return true;
   } catch (_) {
     if (context.mounted) _message(context, '保存失败，请重新打开课表后重试');
@@ -229,13 +248,20 @@ class _CourseEditorState extends State<_CourseEditor> {
     final weeks = _weekly ? <int>[] : (_weeks.toList()..sort());
     final sections = unchanged ? old.sections : _period;
     final entered = _time.text.replaceAll(RegExp(r'\s'), '');
+    final computed = ScheduleSlot.rangeFor(_slots, sections);
+    final base = ScheduleSlot.rangeFor(
+      SchedulePreferences.baseSlots(_store.originalSchedule),
+      sections,
+    );
+    final fallback = computed.isNotEmpty
+        ? computed
+        : base.isNotEmpty
+        ? base
+        : ScheduleSlot.defaultRangeFor(sections);
     // Persist the school's time for an unmodified slot. Otherwise changing
     // a note under summer hours would pin that time in winter as well.
-    final time = entered == ScheduleSlot.rangeFor(_slots, sections)
-        ? ScheduleSlot.rangeFor(
-            _store.originalSchedule?.slots ?? ScheduleSlot.fallback,
-            sections,
-          )
+    final time = entered.isEmpty || entered == computed
+        ? (base.isNotEmpty ? base : fallback)
         : entered;
     final course = Course(
       editId: old?.editId ?? '',
@@ -381,9 +407,9 @@ class _CourseEditorState extends State<_CourseEditor> {
                   controller: _time,
                   validator: _validateTime,
                   decoration: const InputDecoration(
-                    labelText: '时间（选填）',
+                    labelText: '上课时间（留空按节次自动填充）',
                     hintText: '08:00-09:40',
-                    helperText: '可按实际时间修改。留空时日历将按全天事件导出。',
+                    helperText: '修改节次或留空时，会按当前节次时间表自动填好起止时间。',
                     helperMaxLines: 3,
                   ),
                 ),

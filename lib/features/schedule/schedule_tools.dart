@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/schedule/schedule_edits.dart';
+import '../../core/schedule/schedule_preferences.dart';
 import '../../core/storage/settings_store.dart';
 import 'schedule_export.dart';
 import 'schedule_layout.dart';

@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/schedule/schedule_preferences.dart';
 import '../../core/storage/settings_store.dart';
-import '../../core/update/update_settings.dart';
 import '../../core/widgets/widget_options.dart';
 import '../../theme/appearance.dart';
 import '../../theme/background_settings.dart';
@@ -70,7 +69,6 @@ class BackupService {
                 const SchedulePreferences().toJson(),
           BackupItem.widgets => _widgetSettings(await WidgetOptions.load(null)),
           BackupItem.cat => _catSettings(_profile(prefs)),
-          BackupItem.updates => _updateSettings(UpdateSettings(prefs)),
         };
       }
       await prefs.reload();
@@ -125,9 +123,6 @@ class BackupService {
               ...local.toJson(),
               ...value,
             });
-          case BackupItem.updates:
-            writes['update.automatic'] = value['automatic'] as bool;
-            writes['update.route'] = value['route'] as String;
         }
       }
       await _commit(prefs, check, writes, widgets);
@@ -138,9 +133,6 @@ class BackupService {
       if (selection.contains(BackupItem.cat)) {
         refreshCatProfile();
         await syncCatWidget(store);
-      }
-      if (selection.contains(BackupItem.updates)) {
-        UpdateSettings.changes.value++;
       }
       if (selection.contains(BackupItem.appearance)) {
         homeLayout.value = HomeLayout.load(
@@ -183,11 +175,6 @@ _Json _appearance(SharedPreferences prefs) {
 _Json _catSettings(CatProfile cat) => {
   'nickname': cat.nickname,
   'enabled': cat.enabled,
-};
-
-_Json _updateSettings(UpdateSettings settings) => {
-  'automatic': settings.automatic,
-  'route': settings.route.host,
 };
 
 _Json _widgetSettings(WidgetOptions options) => {

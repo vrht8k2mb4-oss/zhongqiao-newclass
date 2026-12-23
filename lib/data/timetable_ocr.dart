@@ -10,6 +10,7 @@ class OcrTextItem {
     required this.y,
     required this.width,
     required this.height,
+    this.confidence = 1.0,
   });
 
   final String text;
@@ -17,6 +18,10 @@ class OcrTextItem {
   final double y;
   final double width;
   final double height;
+
+  /// Vision's confidence for the selected candidate, 0..1. Older call sites
+  /// that build items manually can omit it.
+  final double confidence;
 
   double get centerX => x + width / 2;
   double get centerY => y + height / 2;
@@ -68,6 +73,11 @@ class TimetableOcr {
               y: (entry['y'] as num?)?.toDouble() ?? 0,
               width: (entry['w'] as num?)?.toDouble() ?? 0,
               height: (entry['h'] as num?)?.toDouble() ?? 0,
+              confidence:
+                  ((entry['confidence'] as num?)?.toDouble() ?? 1.0).clamp(
+                    0.0,
+                    1.0,
+                  ),
             ),
       ];
     } on PlatformException catch (error) {

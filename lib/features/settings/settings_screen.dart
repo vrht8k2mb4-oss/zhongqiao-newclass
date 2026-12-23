@@ -5,7 +5,6 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/app_version.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/ui/app_ui.dart';
 import '../../core/storage/settings_store.dart';
@@ -16,8 +15,8 @@ import '../backup/backup.dart';
 import '../schedule/cat_profile.dart';
 import '../schedule/home_layout.dart';
 import '../schedule/schedule_preferences.dart';
+import '../schedule/slot_times_page.dart';
 import '../wallpaper/wallpaper.dart';
-import '../update/update_preferences.dart';
 import 'diagnostics.dart';
 import 'cache_management.dart';
 import 'diagnostic_report.dart';
@@ -35,7 +34,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late final Future<String> _versionLabel = AppVersion.label();
+  bool _deletingAll = false;
+  bool _restoringBackup = false;
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +44,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final scheme = theme.colorScheme;
 
     final start = store.semesterStart;
+    final missingTimes = store.missingTimeCount;
+    final courseCount = store.schedule?.courses.length ?? 0;
+    final backup = store.deleteAllBackup;
+    final slots = store.effectiveSlots;
+    final slotSummary = slots.isEmpty
+        ? ''
+        : '${slots.first.sections.join('-')}节 ${slots.first.timeRange}';
     const separator = Divider(indent: 66, endIndent: 16);
     return SafeArea(
       bottom: false,
@@ -88,7 +95,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : DateFormat('yyyy.MM.dd').format(start),
                 onTap: () => _pickSemesterStart(context, store),
               ),
-              _SemesterInfo(schedule: store.schedule),
+              _SemesterInfo(
+                schedule: store.schedule,
+                semesterEnd: store.semesterEnd,
+                importedSemesterId: store.importedSemesterId,
+                totalWeeks: store.semesterTotalWeeks,
+              ),
             ],
           ),
           const SizedBox(height: 22),
@@ -117,6 +129,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     builder: (_) => const SchedulePreferencesPage(),
                   ),
                 ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.schedule_rounded,
+                label: '节次时间表',
+                value: slotSummary,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SlotTimesPage(),
+                  ),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.auto_fix_high_outlined,
+                label: '按节次补全时间',
+                value: missingTimes > 0 ? '$missingTimes 门待补全' : '无需补全',
+                enabled: missingTimes > 0,
+                onTap: () => _backfillCourseTimes(context, store),
               ),
               separator,
               _SettingsRow(
@@ -229,33 +261,200 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const WidgetPreferences(),
           const SizedBox(height: 22),
           _SettingsPanel(
-            title: '应用版本',
+            title: '危险操作',
             children: [
-              FutureBuilder<String>(
-                future: _versionLabel,
-                builder: (context, snapshot) => _SettingsRow(
-                  icon: Icons.system_update_alt_rounded,
-                  label: '检查更新',
-                  value: snapshot.data ?? 'newclass',
-                  onTap: () => openUpdateCenter(context),
-                ),
+              _DangerRow(
+                title: '删除全部课程',
+                subtitle: courseCount == 0
+                    ? '当前没有可删除的课程。'
+                    : '将删除当前全部 $courseCount 门课程及其提醒，并清理桌面组件与课程缓存。'
+                          '删除前会自动生成一份本机备份，可撤销或从备份恢复。',
+                enabled: courseCount > 0 && !_deletingAll && !_restoringBackup,
+                onTap: () => _confirmDeleteAll(context, store),
               ),
-              separator,
+              if (backup != null) ...[
+                separator,
+                _SettingsRow(
+                  icon: Icons.restore_rounded,
+                  label: '恢复删除前的课表',
+                  value:
+                      '${backup.courseCount} 门 · '
+                      '${DateFormat('M.d HH:mm').format(backup.createdAt)}',
+                  accent: scheme.tertiary,
+                  enabled: !_deletingAll && !_restoringBackup,
+                  onTap: () => _restoreDeletedCourses(context, store),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 22),
+          _SettingsPanel(
+            title: '关于',
+            children: [
               _SettingsRow(
                 icon: Icons.info_outline_rounded,
-                label: '关于 NewClass',
-                value: '作者 · adnogpu',
+                label: aboutAuthorTitle,
+                value: '作者Feinex',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(builder: (_) => const AboutPage()),
                 ),
               ),
-              const UpdatePreferences(),
             ],
           ),
         ],
       ),
     );
+  }
+
+  void _settingsMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _backfillCourseTimes(
+    BuildContext context,
+    SettingsStore store,
+  ) async {
+    final missing = store.missingTimeCount;
+    if (missing == 0) {
+      _settingsMessage('没有需要补全时间的课程');
+      return;
+    }
+    try {
+      final filled = await store.backfillMissingTimes();
+      _settingsMessage(filled > 0 ? '已按节次为 $filled 门课程补全时间' : '没有需要补全时间的课程');
+    } catch (_) {
+      _settingsMessage('补全失败，请重新打开设置后重试');
+    }
+  }
+
+  Future<void> _clearNativeCourseReminders() async {
+    // The current build stores no course notifications; this also dismisses
+    // any pending/delivered reminders left by older versions on iOS.
+    try {
+      await _nativeChannel.invokeMethod<void>('clearCourseReminders');
+    } catch (_) {
+      // Older hosts may not implement the method; deletion still succeeds.
+    }
+  }
+
+  Future<void> _confirmDeleteAll(
+    BuildContext context,
+    SettingsStore store,
+  ) async {
+    if (_deletingAll || _restoringBackup) return;
+    final count = store.schedule?.courses.length ?? 0;
+    if (count == 0) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final scheme = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          key: const ValueKey('delete-all-courses-dialog'),
+          title: const Text('删除全部课程？'),
+          scrollable: true,
+          content: Text(
+            '将删除当前全部 $count 门课程及其提醒。\n\n'
+            '桌面组件、课程缓存和当前学期的手动修改会一并清理。'
+            '删除前会自动生成一份本机备份，可立即撤销或稍后在设置中恢复。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const ValueKey('delete-all-courses-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: scheme.error,
+                foregroundColor: scheme.onError,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('删除全部'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingAll = true);
+    try {
+      final removed = await store.deleteAllCourses();
+      await _clearNativeCourseReminders();
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('已删除全部 $removed 门课程，已自动备份'),
+            duration: const Duration(seconds: 10),
+            action: SnackBarAction(
+              label: '撤销',
+              onPressed: () async {
+                try {
+                  final ok = await store.restoreDeleteAllBackup();
+                  if (!mounted) return;
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(content: Text(ok ? '已恢复删除前的课表' : '没有可恢复的备份')),
+                    );
+                } catch (_) {
+                  _settingsMessage('恢复失败，请稍后重试');
+                }
+              },
+            ),
+          ),
+        );
+    } catch (_) {
+      _settingsMessage('删除失败，课表未改动，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _deletingAll = false);
+    }
+  }
+
+  Future<void> _restoreDeletedCourses(
+    BuildContext context,
+    SettingsStore store,
+  ) async {
+    final backup = store.deleteAllBackup;
+    if (backup == null || _restoringBackup) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('恢复删除前的课表？'),
+        content: Text(
+          '将恢复 ${backup.courseCount} 门课程及其时间、周次和手动修改。'
+          '备份时间：${DateFormat('M月d日 HH:mm').format(backup.createdAt)}。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('restore-deleted-courses-confirm'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('恢复课表'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _restoringBackup = true);
+    try {
+      final ok = await store.restoreDeleteAllBackup();
+      if (!mounted) return;
+      _settingsMessage(ok ? '已恢复删除前的课表' : '备份不可用或已失效');
+    } catch (_) {
+      _settingsMessage('恢复失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _restoringBackup = false);
+    }
   }
 
   Future<void> _editAccount(BuildContext context, SettingsStore store) async {
@@ -469,6 +668,7 @@ class _SettingsRow extends StatelessWidget {
     this.value,
     required this.onTap,
     this.accent,
+    this.enabled = true,
   });
 
   final IconData icon;
@@ -476,47 +676,132 @@ class _SettingsRow extends StatelessWidget {
   final String? value;
   final VoidCallback onTap;
   final Color? accent;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final color = accent ?? scheme.primary;
+    final color = enabled ? (accent ?? scheme.primary) : scheme.outline;
     return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 13, 12, 13),
-        child: Row(
-          children: [
-            IconBadge(
-              icon: icon,
-              size: 38,
-              radius: 12,
-              color: color,
-              background: color.withValues(alpha: 0.1),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                runSpacing: 2,
-                children: [
-                  Text(label, style: theme.textTheme.titleMedium),
-                  if (value case final value?)
+      onTap: enabled ? onTap : null,
+      child: Opacity(
+        opacity: enabled ? 1 : .55,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 13, 12, 13),
+          child: Row(
+            children: [
+              IconBadge(
+                icon: icon,
+                size: 38,
+                radius: 12,
+                color: color,
+                background: color.withValues(alpha: 0.1),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 2,
+                  children: [
+                    Text(label, style: theme.textTheme.titleMedium),
+                    if (value case final value?)
+                      Text(
+                        value.isEmpty ? '未设置' : value,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 19,
+                color: scheme.outline,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DangerRow extends StatelessWidget {
+  const _DangerRow({
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = enabled ? scheme.error : scheme.outline;
+    return InkWell(
+      key: const ValueKey('delete-all-courses-row'),
+      onTap: enabled ? onTap : null,
+      child: Opacity(
+        opacity: enabled ? 1 : .55,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 13, 12, 13),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconBadge(
+                icon: Icons.delete_forever_outlined,
+                size: 38,
+                radius: 12,
+                color: color,
+                background: color.withValues(alpha: 0.1),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      value.isEmpty ? '未设置' : value,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: color,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                ],
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: enabled
+                            ? scheme.onSurfaceVariant
+                            : scheme.outline,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Icon(Icons.chevron_right_rounded, size: 19, color: scheme.outline),
-          ],
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 19,
+                  color: enabled ? scheme.error : scheme.outline,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -524,9 +809,17 @@ class _SettingsRow extends StatelessWidget {
 }
 
 class _SemesterInfo extends StatelessWidget {
-  const _SemesterInfo({required this.schedule});
+  const _SemesterInfo({
+    required this.schedule,
+    this.semesterEnd,
+    this.importedSemesterId,
+    this.totalWeeks,
+  });
 
   final ScheduleData? schedule;
+  final DateTime? semesterEnd;
+  final String? importedSemesterId;
+  final int? totalWeeks;
 
   @override
   Widget build(BuildContext context) {
@@ -557,6 +850,18 @@ class _SemesterInfo extends StatelessWidget {
                 children: [
                   if (data != null && data.semester.isNotEmpty)
                     Text('学期 ${data.semester}'),
+                  if (semesterEnd != null &&
+                      (importedSemesterId == null ||
+                          importedSemesterId == data?.semester))
+                    Text(
+                      '结束 ${DateFormat('yyyy.MM.dd').format(semesterEnd!)}'
+                      '${totalWeeks != null && totalWeeks! > 0 ? ' · 共 $totalWeeks 周' : ''}',
+                    )
+                  else if (totalWeeks != null &&
+                      totalWeeks! > 0 &&
+                      (importedSemesterId == null ||
+                          importedSemesterId == data?.semester))
+                    Text('共 $totalWeeks 周'),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

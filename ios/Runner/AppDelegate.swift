@@ -16,7 +16,16 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    platform = IOSPlatform(messenger: engineBridge.applicationRegistrar.messenger())
+    let registrar = engineBridge.applicationRegistrar
+    let messenger = registrar.messenger()
+    // Native Liquid Glass backdrops and the system icon-only tab bar.
+    registrar.register(
+      LiquidGlassViewFactory(messenger: messenger),
+      withId: "newclass/liquid_glass")
+    registrar.register(
+      NativeTabBarViewFactory(messenger: messenger),
+      withId: "newclass/native_tab_bar")
+    platform = IOSPlatform(messenger: messenger)
   }
 
   func resumeServices() {

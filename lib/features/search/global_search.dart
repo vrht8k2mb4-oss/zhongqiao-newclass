@@ -16,13 +16,13 @@ import '../schedule/home_layout.dart';
 import '../schedule/insights.dart';
 import '../schedule/schedule_preferences.dart';
 import '../schedule/schedule_screen.dart';
+import '../settings/about_page.dart';
 import '../settings/diagnostics.dart';
 import '../settings/settings_screen.dart';
 import '../settings/widget_settings_page.dart';
 import '../tasks/task_model.dart';
 import '../tasks/task_store.dart';
 import '../tasks/tasks.dart';
-import '../update/update_preferences.dart';
 import '../wallpaper/wallpaper.dart';
 import 'search_index.dart';
 
@@ -97,12 +97,7 @@ final _shortcuts = <SearchEntry<Widget>>[
     const WidgetSettingsPage(),
     '小部件',
   ),
-  SearchEntry(
-    SearchGroup.settings,
-    '猫咪小屋',
-    '名字、装扮与互动',
-    const CatProfilePage(),
-  ),
+  SearchEntry(SearchGroup.settings, '猫咪小屋', '名字、装扮与互动', const CatProfilePage()),
   SearchEntry(
     SearchGroup.settings,
     '备份与恢复',
@@ -126,10 +121,10 @@ final _shortcuts = <SearchEntry<Widget>>[
   ),
   SearchEntry(
     SearchGroup.settings,
-    '应用更新',
-    '下载线路与更新偏好',
-    _panel('应用更新', const UpdatePreferences()),
-    '版本',
+    aboutAuthorTitle,
+    aboutAuthorDescription,
+    const AboutPage(),
+    '作者 开源 许可 版权 关于',
   ),
   SearchEntry(
     SearchGroup.settings,

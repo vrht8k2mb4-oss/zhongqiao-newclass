@@ -191,7 +191,7 @@ class _BackupPageState extends State<BackupPage> {
                 Text(widget.setup ? '将填入已解密的教务账号和密码。' : '已核对账号，保留当前登录信息。'),
               ],
               if (available.length != data.items.length)
-                const Text('已跳过不适用于 iOS 的桌面组件或更新设置。'),
+                const Text('已跳过不适用于 iOS 的桌面组件。'),
               for (final item in available) _itemTile(item, selected, change),
             ],
           ),

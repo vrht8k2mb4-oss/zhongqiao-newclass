@@ -7,9 +7,7 @@ import 'package:newclass/core/models/course.dart';
 import 'package:newclass/core/models/schedule_data.dart';
 import 'package:newclass/core/schedule/schedule_preferences.dart';
 import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/core/update/update_settings.dart';
 import 'package:newclass/core/widgets/widget_options.dart';
-import 'package:newclass/data/update_service.dart';
 import 'package:newclass/features/backup/backup_data.dart';
 import 'package:newclass/features/backup/backup_service.dart';
 import 'package:newclass/features/schedule/cat_profile.dart';
@@ -34,6 +32,7 @@ const _times = SchedulePreferences(
       '5,6': '14:00-15:40',
       '7,8': '16:00-17:40',
       '9,10': '18:30-20:10',
+      '11,12': '20:20-21:40',
     },
     BellMode.winter: {'1,2': '08:10-09:50'},
   },
@@ -82,12 +81,10 @@ void main() {
     final layout = homeLayout.value;
     final palette = appPalette.value;
     final background = appBackground.value;
-    final changes = UpdateSettings.changes.value;
     addTearDown(() {
       homeLayout.value = layout;
       appPalette.value = palette;
       appBackground.value = background;
-      UpdateSettings.changes.value = changes;
     });
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
@@ -149,7 +146,8 @@ void main() {
   });
 
   Future<void> seed() async {
-    await prefs.setString('app_palette', 'mint');
+    // 中侨版只保留「晴空蓝 / 极简黑白」两套可选主题。
+    await prefs.setString('app_palette', 'mono');
     await prefs.setStringList('home.modules.v1', ['tasks', '-weather']);
     await prefs.setString(
       appBackgroundKey,
@@ -165,8 +163,9 @@ void main() {
         'rewarded': ['a' * 64],
       }),
     );
+    // 旧版本可能遗留更新偏好；清理更新功能后，备份既不导出也不恢复它们。
     await prefs.setBool('update.automatic', false);
-    await prefs.setString('update.route', UpdateRoute.ipv6.host);
+    await prefs.setString('update.route', 'v6.gh-proxy.org');
     for (final key in [
       'friends.v1.$owner',
       'tasks.v1.$owner',
@@ -184,7 +183,7 @@ void main() {
   }
 
   test(
-    'ordinary and encrypted documents share only the five allowed settings',
+    'ordinary and encrypted documents share only the four allowed settings',
     () async {
       await seed();
       await store.saveSchedule(_term('2025-2026-2'));
@@ -210,11 +209,12 @@ void main() {
       expect(plain.settings['preferences'], _times.toJson());
       expect(plain.settings['appearance']['background'], _sourceStyle.toJson());
       expect(plain.settings['cat'], {'enabled': false, 'nickname': '橘子'});
-      expect(plain.settings['updates'], {
-        'automatic': false,
-        'route': UpdateRoute.ipv6.host,
-      });
       expect(plain.settings.containsKey('reminders'), isFalse);
+      expect(plain.settings.containsKey('updates'), isFalse);
+      expect(
+        plain.settings.keys,
+        unorderedEquals(['appearance', 'preferences', 'widgets', 'cat']),
+      );
       expect(plain.settings['widgets'], {
         'palette': 'auto:mint',
         'opacity': 72,
@@ -241,6 +241,7 @@ void main() {
         'rewarded',
         'role',
         '54321',
+        'gh-proxy.org',
         WidgetOptions.key(42),
       ]) {
         expect(plain.encode().contains(marker), isFalse);
@@ -269,14 +270,34 @@ void main() {
         final current = await capture(encrypted: encrypted);
         final root = jsonDecode(current.encode()) as _Json;
         root['items']['reminders'] = {'course': true, 'live': true};
+        root['items']['updates'] = {
+          'automatic': false,
+          'route': 'v6.gh-proxy.org',
+        };
         final data = BackupData.decode(jsonEncode(root), encrypted: encrypted);
         expect(data.encode(), current.encode());
-        root['items'] = {'reminders': {}};
-        final empty = BackupData.decode(jsonEncode(root), encrypted: encrypted);
-        expect(empty.items, isEmpty);
-        final before = snapshot();
-        await service.apply(empty, empty.items);
-        expect(snapshot(), before);
+        expect(data.items, current.items);
+        expect(data.settings.containsKey('reminders'), isFalse);
+        expect(data.settings.containsKey('updates'), isFalse);
+        for (final retired in <_Json>[
+          {'reminders': {}},
+          {
+            'updates': {'automatic': false, 'route': 'v6.gh-proxy.org'},
+          },
+          {
+            'updates': {'automatic': 'yes', 'route': 7, 'skipped': 1},
+          },
+        ]) {
+          root['items'] = retired;
+          final empty = BackupData.decode(
+            jsonEncode(root),
+            encrypted: encrypted,
+          );
+          expect(empty.items, isEmpty);
+          final before = snapshot();
+          await service.apply(empty, empty.items);
+          expect(snapshot(), before);
+        }
       }
     },
   );
@@ -355,8 +376,6 @@ void main() {
         (d) => d['items']['cat']['rewarded'] = [],
         (d) => d['items']['cat']['role'] = 'ginger',
         (d) => d['items']['cat']['nickname'] = '../photo',
-        (d) => d['items']['updates']['route'] = 'unknown.invalid',
-        (d) => d['items']['updates']['skipped'] = 1,
       ]) {
         final root = jsonDecode(data.encode()) as _Json;
         corrupt(root);
@@ -403,7 +422,7 @@ void main() {
         'rewarded': rewards,
       }),
     );
-    await prefs.setString('app_palette', 'cream');
+    await prefs.setString('app_palette', 'sky');
     await prefs.setStringList('home.modules.v1', ['weather']);
     await prefs.setString(
       appBackgroundKey,
@@ -417,7 +436,6 @@ void main() {
     });
     widgets.remove('widget_opacity');
     final before = snapshot();
-    final revision = UpdateSettings.changes.value;
     await service.apply(data, data.items);
     await prefs.reload();
     for (final key in before.keys.toSet().difference({
@@ -426,8 +444,6 @@ void main() {
       'home.modules.v1',
       appBackgroundKey,
       store.schedulePreferencesKey,
-      'update.automatic',
-      'update.route',
     })) {
       expect(prefs.get(key), before[key]);
     }
@@ -438,7 +454,7 @@ void main() {
     expect(store.scheduleArchives.single.semester, '2025-2026-2');
     expect(store.schedulePreferences.toJson(), _times.toJson());
     expect(store.schedule!.slots.first.timeRange, '08:00-09:30');
-    expect(appPalette.value, 'mint');
+    expect(appPalette.value, 'mono');
     expect(homeLayout.value.order.first, HomeModule.tasks);
     expect(homeLayout.value.hidden, contains(HomeModule.weather));
     expect(appBackground.value.style.zoom, 2);
@@ -452,9 +468,9 @@ void main() {
       'role': 'silver',
       'rewarded': rewards,
     });
-    expect(UpdateSettings.changes.value, revision + 1);
-    expect(UpdateSettings(prefs).automatic, false);
-    expect(UpdateSettings(prefs).route, UpdateRoute.ipv6);
+    // 已下线的更新偏好保留本机原值，不再由设置码覆盖。
+    expect(prefs.getBool('update.automatic'), isTrue);
+    expect(prefs.getString('update.route'), '');
     final options = await WidgetOptions.load(null);
     expect(options.opacity, 72);
     expect(options.mode, 'image');
@@ -512,7 +528,7 @@ void main() {
       await expectLater(
         service.apply(data, {
           BackupItem.cat,
-          BackupItem.updates,
+          BackupItem.preferences,
           BackupItem.widgets,
         }),
         _rolledBack,
@@ -558,14 +574,12 @@ void main() {
       });
       final before = snapshot();
       final oldWidgets = Map.of(widgets);
-      final changes = UpdateSettings.changes.value;
       for (final key in ['widget_opacity', WidgetOptions.globalKey]) {
         failingWrites.add(key);
         await expectLater(service.apply(data, data.items), _rolledBack);
         await prefs.reload();
         expect(snapshot(), before);
         expect(widgets, oldWidgets);
-        expect(UpdateSettings.changes.value, changes);
         expect(store.schedulePreferences.teacher, false);
       }
       failingWrites.addAll(['widget_opacity', 'widget_opacity']);

@@ -78,17 +78,19 @@ void main() {
         ]),
       );
       expect(captured.settings.containsKey('reminders'), isFalse);
+      expect(captured.settings.containsKey('updates'), isFalse);
       final decoded = BackupData.decode(
         jsonEncode({'version': 1, 'items': _android}),
         encrypted: false,
       );
       expect(
         decoded.items,
-        containsAll([BackupItem.updates, BackupItem.widgets]),
+        unorderedEquals([BackupItem.widgets, BackupItem.cat]),
       );
       await service.apply(decoded, decoded.items);
       expect(widgetCalls, isEmpty);
       expect(decoded.settings.containsKey('reminders'), isFalse);
+      expect(decoded.settings.containsKey('updates'), isFalse);
       expect(prefs.getBool('update.automatic'), isTrue);
       expect(prefs.containsKey('update.route'), isFalse);
     },
@@ -113,13 +115,17 @@ void main() {
       await tester.tap(find.text('从图片恢复'));
       await tester.pumpAndSettle();
       expect(calls, ['image', 'decode']);
-      expect(find.textContaining('已跳过'), findsOneWidget);
-      expect(find.text(BackupItem.updates.label), findsNothing);
+      expect(find.text('已跳过不适用于 iOS 的桌面组件。'), findsOneWidget);
+      expect(find.text('自动更新检查与下载线路'), findsNothing);
+      expect(find.textContaining('更新'), findsNothing);
       expect(find.text(BackupItem.widgets.label), findsNothing);
       await tester.tap(find.text('确认恢复'));
       await tester.pumpAndSettle();
       expect(find.text('个人设置已恢复'), findsOneWidget);
       expect(widgetCalls, isEmpty);
+      // 旧设置码里的更新偏好被忽略，不会写回本机。
+      expect(prefs.getBool('update.automatic'), isTrue);
+      expect(prefs.containsKey('update.route'), isFalse);
     },
     variant: ios,
   );

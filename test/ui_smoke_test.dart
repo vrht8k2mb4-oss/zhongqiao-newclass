@@ -19,11 +19,9 @@ import 'package:newclass/data/electricity_api.dart';
 import 'package:newclass/data/electricity_service.dart';
 import 'package:newclass/data/schedule_api.dart';
 import 'package:newclass/data/schedule_service.dart';
-import 'package:newclass/data/update_service.dart';
 import 'package:newclass/features/schedule/captcha_sheet.dart';
 import 'package:newclass/features/settings/settings_screen.dart';
 import 'package:newclass/features/study/study_screen.dart';
-import 'package:newclass/features/update/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
@@ -153,7 +151,7 @@ ScheduleData _sample(DateTime day, {bool empty = false}) {
   );
 }
 
-void _expectStudyNavigation(WidgetTester tester, Size size) {
+Future<void> _expectStudyNavigation(WidgetTester tester, Size size) async {
   const tabs = {
     'today': '今日课表',
     'week': '课表',
@@ -161,45 +159,72 @@ void _expectStudyNavigation(WidgetTester tester, Size size) {
     'campus': '校园',
     'settings': '设置',
   };
-  final wide = size.width >= 840;
-  final rail = find.byType(NavigationRail);
-  final indicator = find.byKey(const ValueKey('main-indicator'));
-  if (wide) {
-    final navigation = tester.widget<NavigationRail>(rail);
-    expect(navigation.destinations, hasLength(tabs.length));
-    expect(navigation.selectedIndex, 2);
-    expect(indicator, findsNothing);
-  } else {
-    expect(rail, findsNothing);
-    expect(
-      tester.getCenter(indicator).dx,
-      closeTo(
-        tester.getCenter(find.byKey(const ValueKey('main-study'))).dx,
-        0.5,
-      ),
-    );
-  }
-  var previousEnd = 0.0;
-  for (final MapEntry(key: name, value: label) in tabs.entries) {
-    final tab = find.byKey(ValueKey('main-$name'));
-    final text = find.descendant(
-      of: tab,
-      matching: find.text(label),
-      matchRoot: true,
-    );
-    expect(text.hitTestable(), findsOneWidget, reason: label);
-    expect(
-      tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
-      isFalse,
-      reason: label,
-    );
-    final rect = tester.getRect(tab);
-    expect(
-      wide ? rect.top : rect.left,
-      greaterThanOrEqualTo(previousEnd),
-      reason: label,
-    );
-    previousEnd = wide ? rect.bottom : rect.right;
+  // 底部栏现在仅显示图标，标签只存在于 Semantics。断言期间临时启用语义树，
+  // 并在离开本函数前释放 SemanticsHandle（测试框架要求结束前释放）。
+  final semantics = tester.ensureSemantics();
+  try {
+    await tester.pump();
+    final wide = size.width >= 840;
+    final rail = find.byType(NavigationRail);
+    final indicator = find.byKey(const ValueKey('main-indicator'));
+    if (wide) {
+      final navigation = tester.widget<NavigationRail>(rail);
+      expect(navigation.destinations, hasLength(tabs.length));
+      expect(navigation.selectedIndex, 2);
+      expect(indicator, findsNothing);
+    } else {
+      expect(rail, findsNothing);
+      expect(
+        tester.getCenter(indicator).dx,
+        closeTo(
+          tester.getCenter(find.byKey(const ValueKey('main-study'))).dx,
+          0.5,
+        ),
+      );
+    }
+    var previousEnd = 0.0;
+    for (final MapEntry(key: name, value: label) in tabs.entries) {
+      final tab = find.byKey(ValueKey('main-$name'));
+      if (wide) {
+        final text = find.descendant(
+          of: tab,
+          matching: find.text(label),
+          matchRoot: true,
+        );
+        expect(text.hitTestable(), findsOneWidget, reason: label);
+        expect(
+          tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+          isFalse,
+          reason: label,
+        );
+      } else {
+        // 底部栏仅显示图标：标签不再渲染成文字，改由 Semantics 暴露无障碍
+        // 名称与选中态，并继续用 key 验证每个按钮可点击。
+        expect(
+          find.descendant(of: tab, matching: find.text(label), matchRoot: true),
+          findsNothing,
+          reason: label,
+        );
+        expect(tab.hitTestable(), findsOneWidget, reason: label);
+        final node = tester.getSemantics(tab);
+        expect(node.label, label, reason: label);
+        expect(node.flagsCollection.isButton, isTrue, reason: label);
+        expect(
+          node.flagsCollection.isSelected,
+          name == 'study' ? ui.Tristate.isTrue : isNot(ui.Tristate.isTrue),
+          reason: label,
+        );
+      }
+      final rect = tester.getRect(tab);
+      expect(
+        wide ? rect.top : rect.left,
+        greaterThanOrEqualTo(previousEnd),
+        reason: label,
+      );
+      previousEnd = wide ? rect.bottom : rect.right;
+    }
+  } finally {
+    semantics.dispose();
   }
 }
 
@@ -445,7 +470,7 @@ void main() {
           );
           expect(store.schedule!.courses, isNotEmpty);
           await tapMain('study');
-          _expectStudyNavigation(tester, size);
+          await _expectStudyNavigation(tester, size);
           final study = find.byType(StudyScreen);
           expect(
             find.descendant(of: study, matching: find.text('学习')),
@@ -533,22 +558,6 @@ void main() {
           await capture('edit');
           Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
           await tester.pumpAndSettle();
-          final context = tester.element(find.byType(SettingsScreen));
-          showUpdateDialog(
-            context,
-            UpdateInfo(
-              versionName: '1.1.2',
-              versionCode: 23,
-              apk: 'test.apk',
-              sha256: '0' * 64,
-              size: 114760867,
-              publishedAt: DateTime.utc(2026, 11, 27, 8, 15),
-              notes: '## 1.1.2\n### 新增\n- 课表每天静默同步一次。\n- 更新弹窗显示跨版本更新内容和发布时间。\n## 1.1.1\n### 修复\n- 修复历史日志重复显示的问题。',
-            ),
-          );
-          await capture('update');
-          expect(find.textContaining(RegExp(r'^发布时间 ')), findsOneWidget);
-          await tapText('稍后');
           if (_review) {
             final bytes = await tester.runAsync(() async {
               final recorder = ui.PictureRecorder();

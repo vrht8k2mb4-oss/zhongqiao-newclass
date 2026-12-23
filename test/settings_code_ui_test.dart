@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:newclass/core/schedule/schedule_preferences.dart';
 import 'package:newclass/core/storage/settings_store.dart';
 import 'package:newclass/core/widgets/widget_data.dart';
 import 'package:newclass/features/backup/backup.dart';
@@ -21,6 +24,7 @@ void main() {
   late String plain, locked;
 
   setUp(() async {
+    // 旧版本遗留的更新偏好：清理更新功能后不应再被设置码读写。
     SharedPreferences.setMockInitialValues({'update.automatic': false});
     prefs = await SharedPreferences.getInstance();
     source = SettingsStore(prefs, FakeCredentialStore());
@@ -32,7 +36,7 @@ void main() {
     );
     final service = BackupService(source);
     Future<String> sample(bool include) async => (await service.capture({
-      BackupItem.updates,
+      BackupItem.preferences,
     }, includeCredentials: include)).encode();
     plain = await sample(false);
     locked = await sample(true);
@@ -86,6 +90,10 @@ void main() {
     (tester) async {
       var code = 'NCF1:friend';
       var decoded = 0;
+      final localPreferences = jsonEncode(
+        const SchedulePreferences(teacher: true).toJson(),
+      );
+      await prefs.setString(source.schedulePreferencesKey, localPreferences);
       await pump(tester, source, (call) async {
         if (call.method == 'scan') throw PlatformException(code: 'camera');
         if (call.method == 'image') return code;
@@ -100,11 +108,20 @@ void main() {
       expect(find.text('恢复预览'), findsNothing);
       code = 'NCS1:settings';
       await tap(tester, '从图片恢复');
+      expect(find.text('恢复预览'), findsOneWidget);
       await tap(tester, '取消');
+      await prefs.reload();
+      expect(prefs.getString(source.schedulePreferencesKey), localPreferences);
       expect(prefs.getBool('update.automatic'), isTrue);
       await tap(tester, '从图片恢复');
       await tap(tester, '确认恢复');
-      expect(prefs.getBool('update.automatic'), isFalse);
+      await prefs.reload();
+      expect(
+        jsonDecode(prefs.getString(source.schedulePreferencesKey)!),
+        const SchedulePreferences().toJson(),
+      );
+      // 旧的更新偏好既不在设置码里，也不会被恢复流程改写。
+      expect(prefs.getBool('update.automatic'), isTrue);
       expect(source.originalSchedule, isNull);
     },
   );
@@ -128,7 +145,7 @@ void main() {
         isFalse,
       );
       await tap(tester, '取消全选');
-      await tap(tester, BackupItem.updates.label);
+      await tap(tester, BackupItem.preferences.label);
       await tap(tester, '生成设置码');
       expect(calls.single.method, 'generate');
       expect(calls.single.arguments['password'], isNull);
@@ -202,8 +219,12 @@ void main() {
           tester.widget<TextField>(fields.at(i)).controller!.text;
       expect(text(0), encrypted ? 'example-user' : '');
       expect(text(1), encrypted ? 'test-login' : '');
-      expect(text(2), isEmpty);
       expect(store.isConfigured, isFalse);
+      // 提交前只暂存，恢复的课表偏好还没有写入本机。
+      expect(
+        fresh.getKeys().where((key) => key.startsWith('schedule.preferences.')),
+        isEmpty,
+      );
       expect(fresh.getBool('update.automatic'), isTrue);
       if (encrypted) {
         await tester.tap(find.byTooltip('取消导入'));
@@ -215,11 +236,15 @@ void main() {
         await tester.enterText(fields.at(0), 'another-user');
         await tester.enterText(fields.at(1), 'new-password');
       }
-      await tester.enterText(fields.at(2), '2002');
       await tester.pump();
       await tap(tester, '开始使用');
       expect(store.isConfigured, isTrue);
-      expect(fresh.getBool('update.automatic'), isFalse);
+      await fresh.reload();
+      expect(
+        jsonDecode(fresh.getString(store.schedulePreferencesKey)!),
+        const SchedulePreferences().toJson(),
+      );
+      expect(fresh.getBool('update.automatic'), isTrue);
       expect(store.originalSchedule, isNull);
       expect(fresh.containsKey(SettingsStore.scheduleKey), isFalse);
     });

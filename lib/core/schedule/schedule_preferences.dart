@@ -78,7 +78,7 @@ class SchedulePreferences {
   }
 
   static List<ScheduleSlot> baseSlots(ScheduleData? raw) =>
-      raw == null || raw.slots.isEmpty ? ScheduleSlot.fallback : raw.slots;
+      ScheduleSlot.withDefaults(raw?.slots);
 
   static bool ordered(Iterable<String> times) {
     var end = 0;
@@ -107,16 +107,23 @@ class SchedulePreferences {
 
   /// Individual clock overrides take priority over the bell schedule. Derive
   /// times from the original snapshot each time, never from a previous profile.
+  ///
+  /// An empty course time is never allowed to survive: if the school response
+  /// (or a legacy local record) has no clock time, the resolved section slots
+  /// fill it automatically. This runs in every bell mode, including school.
   Course effectiveCourse(Course c, ScheduleData? raw) {
-    if (mode == BellMode.school) return c;
     final base = ScheduleSlot.rangeFor(baseSlots(raw), c.sections);
     if (c.timeRange.isNotEmpty && c.timeRange != base) return c;
     final time = ScheduleSlot.rangeFor(slotsFor(raw), c.sections);
-    return time.isEmpty ? c : c.copyWith(timeRange: time);
+    if (time.isNotEmpty) return c.copyWith(timeRange: time);
+    final fallback = ScheduleSlot.defaultRangeFor(c.sections);
+    if (fallback.isNotEmpty) return c.copyWith(timeRange: fallback);
+    // Last-resort guarantee: a course row must never reach details, widgets
+    // or calendar export with an empty clock span.
+    return c.copyWith(timeRange: ScheduleSlot.defaults.first.timeRange);
   }
 
   ScheduleData apply(ScheduleData merged) {
-    if (mode == BellMode.school) return merged;
     return ScheduleData(
       semester: merged.semester,
       timeModeId: merged.timeModeId,

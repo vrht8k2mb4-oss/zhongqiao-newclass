@@ -20,6 +20,11 @@ class ScheduleEdits {
     this.adjustments = const {},
   });
 
+  /// A clean slate for delete-all: every school series is hidden and all
+  /// local additions/overrides/adjustments are dropped.
+  factory ScheduleEdits.hiddenOnly(Iterable<String> ids) =>
+      ScheduleEdits._(hidden: Set.unmodifiable(ids));
+
   final Map<DateTime, ScheduleAdjustment> adjustments;
   final Map<String, Course> added;
   final Set<String> hidden;
@@ -183,6 +188,83 @@ class ScheduleEdits {
     return _copy(moves: moves);
   }
 
+  /// Fills every persisted series whose clock time is still empty using the
+  /// currently resolved section timetable. Explicit times are never touched.
+  /// Returns this instance when nothing needed filling.
+  ScheduleEdits backfillEmptyTimes(
+    ScheduleData? raw,
+    List<ScheduleSlot> slots,
+  ) {
+    final nextAdded = {...added};
+    final nextChanges = {..._changes};
+    var changed = 0;
+    final rawSources = _sources(raw, fillTimes: false);
+    for (final entry in {...rawSources, ...added}.entries) {
+      if (added.containsKey(entry.key)) {
+        final course = entry.value;
+        if (course.timeRange.trim().isNotEmpty || course.sections.isEmpty) {
+          continue;
+        }
+        final range = ScheduleSlot.rangeFor(slots, course.sections);
+        if (range.isEmpty) continue;
+        changed++;
+        nextAdded[entry.key] = course.copyWith(
+          timeRange: range,
+          timeLabel: course.timeLabel.isEmpty
+              ? course.periodLabel
+              : course.timeLabel,
+        );
+        continue;
+      }
+      final course = entry.value;
+      if (course.timeRange.trim().isNotEmpty || course.sections.isEmpty) {
+        continue;
+      }
+      final patch = _changes[entry.key];
+      if (patch != null &&
+          '${patch['timeRange'] ?? ''}'.trim().isNotEmpty) {
+        continue;
+      }
+      final range = ScheduleSlot.rangeFor(slots, course.sections);
+      if (range.isEmpty) continue;
+      final label = course.timeLabel.isEmpty
+          ? course.periodLabel
+          : course.timeLabel;
+      changed++;
+      nextChanges[entry.key] = {
+        ...?patch,
+        'timeRange': range,
+        'timeLabel': label,
+      };
+    }
+    if (changed == 0) return this;
+    return _copy(added: nextAdded, changes: nextChanges);
+  }
+
+  /// Counts raw records whose own time is empty and has not been backfilled
+  /// by an explicit patch. This intentionally uses the un-enriched source so
+  /// effective bell-time inference cannot hide legacy data needing backfill.
+  int missingTimeCount(ScheduleData? raw) {
+    var count = 0;
+    final rawSources = _sources(raw, fillTimes: false);
+    for (final entry in rawSources.entries) {
+      final course = entry.value;
+      if (course.timeRange.trim().isNotEmpty || course.sections.isEmpty) {
+        continue;
+      }
+      final patch = _changes[entry.key];
+      if (patch != null &&
+          '${patch['timeRange'] ?? ''}'.trim().isNotEmpty) {
+        continue;
+      }
+      count++;
+    }
+    for (final course in added.values) {
+      if (course.timeRange.trim().isEmpty) count++;
+    }
+    return count;
+  }
+
   static _Patch _diff(Course original, Course course) {
     final before = original.toJson();
     final after = course.toJson();
@@ -224,7 +306,7 @@ class ScheduleEdits {
 
   /// The timetable HTML has no course ID. Use the original timetable position
   /// and name and only add disambiguating fields for parallel series.
-  Map<String, Course> _sources(ScheduleData? raw) {
+  Map<String, Course> _sources(ScheduleData? raw, {bool fillTimes = true}) {
     final groups = <String, List<Course>>{};
     for (final c in raw?.courses ?? const <Course>[]) {
       final key = jsonEncode([c.name, c.day, c.sections]);
@@ -241,6 +323,10 @@ class ScheduleEdits {
         var i = 1;
         while (result.containsKey(id)) {
           id = '$key#${i++}';
+        }
+        if (!fillTimes) {
+          result[id] = c.copyWith(editId: id);
+          continue;
         }
         final range = ScheduleSlot.rangeFor(slots, c.sections);
         final first = slots
