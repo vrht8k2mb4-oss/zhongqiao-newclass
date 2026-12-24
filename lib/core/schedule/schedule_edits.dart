@@ -38,6 +38,12 @@ class ScheduleEdits {
       _changes.isEmpty &&
       _moves.isEmpty &&
       adjustments.isEmpty;
+
+  /// Counts of series-level renames/edits and single-occurrence moves.
+  int get changedCount => _changes.length;
+  int get movedCount => _moves.length;
+  List<String> get changedIds => _changes.keys.toList(growable: false);
+  List<String> get movedIds => _moves.keys.toList(growable: false);
   bool modified(String id) =>
       _changes.containsKey(id) || _moves.containsKey(id);
 

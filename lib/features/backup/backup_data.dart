@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/models/schedule_data.dart';
+import '../../core/schedule/schedule_edits.dart';
 import '../../core/schedule/schedule_preferences.dart';
 import '../../core/widgets/widget_options.dart';
 import '../../theme/background_settings.dart';
@@ -11,7 +13,8 @@ import '../schedule/home_layout.dart';
 
 enum BackupItem {
   appearance('主题、首页布局与背景调节'),
-  preferences('课表显示与作息'),
+  preferences('课表显示与作息（含节次时间表）'),
+  courses('课程与活动数据'),
   widgets('桌面组件默认设置'),
   cat('猫咪昵称与开关');
 
@@ -63,7 +66,13 @@ final class BackupData {
     try {
       final root = jsonDecode(document) as _Json;
       _fields(root, {'version', 'items', if (encrypted) 'credentials'});
-      _check(root['version'] is int && root['version'] == 1);
+      // v1: 外观/作息/组件/猫咪；v2: 新增「课程与活动数据」项。
+      // 旧版设置码（v1、无 courses）继续按原规则校验与恢复。
+      _check(
+        root['version'] is int &&
+            ((root['version'] as int) == 1 || (root['version'] as int) == 2),
+      );
+      final version = root['version'] as int;
       String? account, password;
       if (encrypted) {
         final credentials = root['credentials'] as _Json;
@@ -87,6 +96,9 @@ final class BackupData {
             _appearance(value);
           case BackupItem.preferences:
             _preferences(value);
+          case BackupItem.courses:
+            _check(version >= 2);
+            _courses(value);
           case BackupItem.widgets:
             _widgets(value);
           case BackupItem.cat:
@@ -132,7 +144,7 @@ void _appearance(_Json value) {
 }
 
 void _preferences(_Json value) {
-  _fields(value, {
+  const required = {
     'mode',
     'profiles',
     'weekends',
@@ -140,7 +152,11 @@ void _preferences(_Json value) {
     'teacher',
     'note',
     'opacity',
-  });
+  };
+  _check(
+    value.keys.every((k) => k == 'customSlots' || required.contains(k)) &&
+        required.every(value.containsKey),
+  );
   for (final key in ['weekends', 'room', 'teacher', 'note']) {
     _check(value[key] is bool);
   }
@@ -166,6 +182,58 @@ void _preferences(_Json value) {
     final order = slots.keys.toList()..sort();
     _check(SchedulePreferences.ordered(order.map((key) => slots[key]!)));
   }
+  // 可选：自定义节次时间表（v5 之后的新字段，旧码没有该字段仍然合法）。
+  if (value.containsKey('customSlots')) {
+    final rawSlots = value['customSlots'];
+    _check(rawSlots is List);
+    final slots = <ScheduleSlot>[];
+    for (final entry in rawSlots) {
+      _check(entry is _Json);
+      _fields(entry, {'label', 'sections', 'timeRange'});
+      _check(entry['label'] is String && entry['timeRange'] is String);
+      final sections = entry['sections'];
+      _check(sections is List && sections.every((s) => s is int));
+      slots.add(ScheduleSlot.fromJson(entry));
+    }
+    _check(SchedulePreferences.validCustomSlots(slots));
+  }
+}
+
+void _courses(_Json value) {
+  const required = {'version', 'semester', 'edits'};
+  const allowed = {
+    'version',
+    'semester',
+    'edits',
+    'semesterStart',
+    'semesterEnd',
+    'importedSemesterId',
+    'semesterTotalWeeks',
+  };
+  _check(
+    value.keys.every(allowed.contains) && required.every(value.containsKey),
+  );
+  _check(value['version'] == 1);
+  final semester = value['semester'];
+  _check(semester is String && semester.length <= 32);
+  final rawEdits = value['edits'];
+  _check(rawEdits is _Json);
+  final edits = ScheduleEdits.fromJson(rawEdits);
+  _check(
+    edits.added.length <= 2000 &&
+        edits.hidden.length <= 5000 &&
+        edits.adjustments.length <= 2000,
+  );
+  for (final key in ['semesterStart', 'semesterEnd']) {
+    final raw = value[key];
+    if (raw != null) {
+      _check(raw is String && DateTime.tryParse(raw) != null);
+    }
+  }
+  final id = value['importedSemesterId'];
+  if (id != null) _check(id is String && id.length <= 32);
+  final weeks = value['semesterTotalWeeks'];
+  if (weeks != null) _range(weeks, 1, 60);
 }
 
 void _widgets(_Json value) {

@@ -18,6 +18,7 @@ class SchedulePreferences {
   const SchedulePreferences({
     this.mode = BellMode.school,
     this.profiles = const {},
+    this.customSlots,
     this.weekends = true,
     this.room = true,
     this.teacher = false,
@@ -27,6 +28,11 @@ class SchedulePreferences {
 
   final BellMode mode;
   final Map<BellMode, Map<String, String>> profiles;
+
+  /// User-defined section timetable. When present it replaces the school /
+  /// default rows for every screen, import and export. Null keeps the legacy
+  /// behaviour (school rows + profiles).
+  final List<ScheduleSlot>? customSlots;
   final bool weekends, room, teacher, note;
   final double opacity;
 
@@ -47,6 +53,8 @@ class SchedulePreferences {
   Map<String, dynamic> toJson() => {
     'mode': mode.name,
     'profiles': {for (final e in profiles.entries) e.key.name: e.value},
+    if (customSlots != null)
+      'customSlots': [for (final slot in customSlots!) slot.toJson()],
     'weekends': weekends,
     'room': room,
     'teacher': teacher,
@@ -66,15 +74,78 @@ class SchedulePreferences {
         profiles[mode] = times;
       }
     }
+    List<ScheduleSlot>? customSlots;
+    if (json['customSlots'] case final List rawSlots) {
+      final parsed = <ScheduleSlot>[];
+      for (final entry in rawSlots) {
+        if (entry is! Map) throw const FormatException('节次时间表无效');
+        parsed.add(ScheduleSlot.fromJson(Map<String, dynamic>.from(entry)));
+      }
+      if (!validCustomSlots(parsed)) {
+        throw const FormatException('节次时间表无效');
+      }
+      customSlots = List.unmodifiable(parsed);
+    } else if (json.containsKey('customSlots') && json['customSlots'] != null) {
+      throw const FormatException('节次时间表无效');
+    }
     return SchedulePreferences(
       mode: BellMode.values.byName(json['mode'] as String? ?? 'school'),
       profiles: profiles,
+      customSlots: customSlots,
       weekends: json['weekends'] as bool? ?? true,
       room: json['room'] as bool? ?? true,
       teacher: json['teacher'] as bool? ?? false,
       note: json['note'] as bool? ?? true,
       opacity: (json['opacity'] as num? ?? 1).toDouble().clamp(.2, 1.0),
     );
+  }
+
+  /// A custom timetable must keep section numbers continuous: rows are listed
+  /// in display order, each row owns 1–4 consecutive sections, and the
+  /// flattened sequence must be exactly 1..N. At least one row is required;
+  /// every row needs a valid clock span (end after start) and neighbouring
+  /// rows must not overlap (touching endpoints are allowed).
+  static bool validCustomSlots(List<ScheduleSlot> slots) {
+    if (slots.isEmpty || slots.length > 32) return false;
+    var expected = 1;
+    var previousEnd = -1;
+    for (final slot in slots) {
+      if (slot.sections.isEmpty || slot.sections.length > 4) return false;
+      for (final section in slot.sections) {
+        if (section != expected) return false;
+        expected++;
+      }
+      final time = lessonTime(slot.timeRange);
+      if (time == null || time.end <= time.start) return false;
+      if (previousEnd >= 0 && time.start < previousEnd) return false;
+      previousEnd = time.end;
+    }
+    return true;
+  }
+
+  /// Builds numbered rows from display order and per-row section counts.
+  static List<ScheduleSlot> buildCustomSlots(
+    List<int> counts,
+    List<String> times,
+  ) {
+    final slots = <ScheduleSlot>[];
+    var next = 1;
+    for (var i = 0; i < counts.length; i++) {
+      final count = counts[i].clamp(1, 4);
+      final sections = [for (var s = 0; s < count; s++) next + s];
+      next += count;
+      final label = sections.length == 1
+          ? '第${sections.first}节'
+          : '${sections.first}-${sections.last}节';
+      slots.add(
+        ScheduleSlot(
+          label: label,
+          sections: sections,
+          timeRange: i < times.length ? times[i] : '',
+        ),
+      );
+    }
+    return slots;
   }
 
   static List<ScheduleSlot> baseSlots(ScheduleData? raw) =>
@@ -91,6 +162,8 @@ class SchedulePreferences {
   }
 
   List<ScheduleSlot> slotsFor(ScheduleData? raw) {
+    final custom = customSlots;
+    if (custom != null) return custom;
     final base = baseSlots(raw);
     final times = profiles[mode];
     if (mode == BellMode.school || times == null) return base;

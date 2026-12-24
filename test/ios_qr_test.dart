@@ -74,9 +74,11 @@ void main() {
         unorderedEquals([
           BackupItem.appearance,
           BackupItem.preferences,
+          BackupItem.courses,
           BackupItem.cat,
         ]),
       );
+      expect((jsonDecode(captured.encode()) as Map)['version'], 2);
       expect(captured.settings.containsKey('reminders'), isFalse);
       expect(captured.settings.containsKey('updates'), isFalse);
       final decoded = BackupData.decode(

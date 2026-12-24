@@ -25,8 +25,12 @@ class SettingsRestore {
   String? get password => _data.password;
   int get count => _selected.length;
 
-  Future<void> apply(SettingsStore store) =>
-      BackupService(store).apply(_data, _selected);
+  Future<void> apply(SettingsStore store, {bool replaceCourses = false}) =>
+      BackupService(store).apply(
+        _data,
+        _selected,
+        replaceCourses: replaceCourses,
+      );
 }
 
 class BackupPage extends StatefulWidget {
@@ -171,6 +175,23 @@ class _BackupPageState extends State<BackupPage> {
     }
     final available = data.items.where((item) => item.supported).toList();
     if (available.isEmpty) throw const BackupError('设置码中没有适用于当前设备的设置');
+    String? courseSummary;
+    if (data.items.contains(BackupItem.courses)) {
+      final courses = data.settings['courses'] as Map?;
+      final edits = courses?['edits'] as Map?;
+      final addedIds = (edits?['added'] as Map?)?.keys.toSet() ?? const {};
+      final added = addedIds.length;
+      final hidden = ((edits?['hidden'] as List?) ?? const [])
+          .whereType<String>()
+          .where((id) => !addedIds.contains(id))
+          .length;
+      final changes =
+          ((edits?['changes'] as Map?)?.length ?? 0) +
+          ((edits?['moves'] as Map?)?.length ?? 0) +
+          ((edits?['adjustments'] as List?)?.length ?? 0);
+      courseSummary =
+          '备份含课程数据：手动课程 $added 门、修改 $changes 项、隐藏 $hidden 门';
+    }
     final selected = available.toSet();
     final confirm = await showDialog<bool>(
       context: context,
@@ -183,9 +204,17 @@ class _BackupPageState extends State<BackupPage> {
             children: [
               Text(
                 widget.setup
-                    ? '点击「开始使用」后应用勾选项。课表需登录教务同步。'
-                    : '只覆盖勾选的设置，保留本机课表和其他记录。',
+                    ? (selected.contains(BackupItem.courses)
+                          ? '点击「开始使用」后应用勾选项。课程数据会在同步教务课表后生效。'
+                          : '点击「开始使用」后应用勾选项。课表需登录教务同步。')
+                    : (selected.contains(BackupItem.courses)
+                          ? '只覆盖勾选的设置；勾选「课程与活动数据」将替换本机的手动课程与修改，不改动教务同步的原始课表，其余记录保留。'
+                          : '只覆盖勾选的设置，保留本机课表和其他记录。'),
               ),
+              if (courseSummary != null && selected.contains(BackupItem.courses)) ...[
+                const SizedBox(height: 8),
+                Text(courseSummary),
+              ],
               if (data.account != null) ...[
                 const SizedBox(height: 8),
                 Text(widget.setup ? '将填入已解密的教务账号和密码。' : '已核对账号，保留当前登录信息。'),
@@ -217,7 +246,34 @@ class _BackupPageState extends State<BackupPage> {
       Navigator.pop(context, restore);
       return;
     }
-    await restore.apply(store);
+    try {
+      await restore.apply(store);
+    } on BackupConflictException catch (conflict) {
+      if (!mounted) return;
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('本机已有课程改动'),
+          scrollable: true,
+          content: Text(conflict.message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('替换并恢复'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true || !mounted) return;
+      if (store.revision != revision) {
+        throw const BackupError('账号已变化，请重新扫码');
+      }
+      await restore.apply(store, replaceCourses: true);
+    }
     _message('个人设置已恢复');
   }
 
@@ -265,7 +321,7 @@ class _BackupPageState extends State<BackupPage> {
                       const SizedBox(height: 8),
                       Text(
                         supportsSettingsCode
-                            ? '只迁移设置。课表需登录教务同步，作业、图片等个人记录留在原设备。'
+                            ? '可迁移个人设置、节次时间表与手动课程数据；教务课表需登录同步，作业、图片等个人记录留在原设备。'
                             : '请在 Android 或 iOS 设备上生成或恢复设置码。',
                       ),
                       const SizedBox(height: 16),

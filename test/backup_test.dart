@@ -183,7 +183,7 @@ void main() {
   }
 
   test(
-    'ordinary and encrypted documents share only the four allowed settings',
+    'ordinary and encrypted documents share only the five allowed items',
     () async {
       await seed();
       await store.saveSchedule(_term('2025-2026-2'));
@@ -193,10 +193,12 @@ void main() {
       final root = jsonDecode(plain.encode()) as _Json;
       final protected = jsonDecode(secure.encode()) as _Json;
       expect(root.keys, unorderedEquals(['version', 'items']));
+      expect(root['version'], 2);
       expect(
         protected.keys,
         unorderedEquals(['version', 'items', 'credentials']),
       );
+      expect(protected['version'], 2);
       expect(
         (protected['credentials'] as Map).keys,
         unorderedEquals(['account', 'password']),
@@ -213,8 +215,20 @@ void main() {
       expect(plain.settings.containsKey('updates'), isFalse);
       expect(
         plain.settings.keys,
-        unorderedEquals(['appearance', 'preferences', 'widgets', 'cat']),
+        unorderedEquals(['appearance', 'preferences', 'courses', 'widgets', 'cat']),
       );
+      final courses = plain.settings['courses'] as _Json;
+      expect(courses['version'], 1);
+      expect(courses['semester'], '2026-2027-1');
+      expect(courses['edits'], {
+        'added': <String, dynamic>{},
+        'hidden': <dynamic>[],
+        'changes': <String, dynamic>{},
+        'moves': <String, dynamic>{},
+      });
+      expect(courses.containsKey('semesterEnd'), isFalse);
+      expect(courses.containsKey('importedSemesterId'), isFalse);
+      expect(courses.containsKey('semesterTotalWeeks'), isFalse);
       expect(plain.settings['widgets'], {
         'palette': 'auto:mint',
         'opacity': 72,
@@ -233,7 +247,6 @@ void main() {
         store.roomNo,
         'private-marker',
         '本机课程',
-        '2026-2027-1',
         '2025-2026-2',
         'local-only.jpg',
         'AQIDBA==',
@@ -347,7 +360,8 @@ void main() {
     for (final encrypted in [false, true]) {
       final data = await capture(encrypted: encrypted);
       for (final corrupt in <void Function(_Json)>[
-        (d) => d['version'] = 2,
+        (d) => d['version'] = 3,
+        (d) => d['version'] = 0,
         (d) => d['owner'] = 'x',
         (d) => d['items']['schedule'] = {},
         (d) => d['items']['appearance']['background']['image'] = 'source.jpg',
@@ -399,10 +413,12 @@ void main() {
 
   test('ordinary restore across accounts preserves local records, both photos and cat rewards', () async {
     await seed();
-    final data = BackupData.decode(
-      (await capture()).encode(),
-      encrypted: false,
+    // 只恢复原有四项（不含课程数据），本机手动课程应保持不变。
+    final restored = await service.capture(
+      _all.difference({BackupItem.courses}),
+      includeCredentials: false,
     );
+    final data = BackupData.decode(restored.encode(), encrypted: false);
     await store.updateAccount('target');
     await store.saveSchedule(_term('2025-2026-2'));
     await store.saveSchedule(_term('2026-2027-1'));

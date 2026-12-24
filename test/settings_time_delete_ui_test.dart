@@ -189,7 +189,7 @@ void main() {
     expect(find.byType(SlotTimesPage), findsOneWidget);
     expect(find.text('节次时间表'), findsWidgets);
     await tester.enterText(
-      find.byKey(const ValueKey('slot-time-1-2')),
+      find.byKey(const ValueKey('slot-time-0')),
       '08:40-10:00',
     );
     await tester.tap(find.text('保存'));

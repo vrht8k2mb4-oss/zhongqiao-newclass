@@ -132,6 +132,7 @@ class _CourseEditorState extends State<_CourseEditor> {
   late final ScheduleData? _snapshot;
   late final String _account;
   late final List<ScheduleSlot> _slots;
+  late final int _maxSection;
   late final List<int> _sections;
   late final Set<int> _weeks;
   late int _day, _first, _last;
@@ -149,8 +150,13 @@ class _CourseEditorState extends State<_CourseEditor> {
     final course = widget.course;
     final slots = _store.schedulePreferences.slotsFor(_store.originalSchedule);
     _slots = slots.isEmpty ? ScheduleSlot.fallback : slots;
+    final timetableSections = {for (final s in _slots) ...s.sections}.toList()
+      ..sort();
+    _maxSection = timetableSections.isEmpty
+        ? _slots.last.sections.last
+        : timetableSections.last;
     _sections = {
-      for (final s in _slots) ...s.sections,
+      ...timetableSections,
       ...?course?.sections,
     }.toList()..sort();
     if (_sections.isEmpty) _sections.addAll(List.generate(10, (i) => i + 1));
@@ -198,29 +204,54 @@ class _CourseEditorState extends State<_CourseEditor> {
     if (imported && mounted) Navigator.pop(context, true);
   }
 
-  Widget _sectionPicker(bool first) => DropdownButtonFormField<int>(
-    key: ValueKey((first, _first, _last)),
-    initialValue: first ? _first : _last,
-    isExpanded: true,
-    decoration: InputDecoration(labelText: first ? '开始节次' : '结束节次'),
-    items: [
-      for (final i in _sections)
-        DropdownMenuItem(value: i, child: Text('第 $i 节')),
-    ],
-    onChanged: (value) {
-      if (value == null) return;
-      setState(() {
-        if (first) {
-          _first = value;
-          if (_last < _first) _last = _first;
-        } else {
-          _last = value;
-          if (_first > _last) _first = _last;
-        }
-        _time.text = ScheduleSlot.rangeFor(_slots, _period);
-      });
-    },
-  );
+  Widget _sectionPicker(bool first) {
+    final maxSection = _maxSection;
+    // 开始节次不能是最大节次（结束节次必须更大），且结束节次不得超过当前时间表最大节次。
+    final options = first
+        ? _sections.where((i) => i < maxSection).toList(growable: false)
+        : _sections
+              .where((i) => i > _first && i <= maxSection)
+              .toList(growable: false);
+    final current = first ? _first : _last;
+    final value = options.contains(current) ? current : null;
+    return DropdownButtonFormField<int>(
+      key: ValueKey(('section', first, _first, _last, _sections.length)),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: first ? '开始节次' : '结束节次',
+        helperText: options.isEmpty
+            ? (first
+                  ? '节次时间表至少需要 2 个节次才能添加课程'
+                  : '开始节次已是最后一节，请先调小开始节次')
+            : null,
+      ),
+      items: [
+        for (final i in options)
+          DropdownMenuItem(value: i, child: Text('第 $i 节')),
+      ],
+      validator: (_) => options.isEmpty || value == null
+          ? (first ? '请选择可用的开始节次' : '请选择大于开始节次的结束节次')
+          : null,
+      onChanged: options.isEmpty
+          ? null
+          : (picked) {
+              if (picked == null) return;
+              setState(() {
+                if (first) {
+                  _first = picked;
+                  // 只在用户修改「开始节次」时联动：结束节次 = 开始节次 + 1。
+                  // picked < maxSection，_sections 连续，所以 picked + 1 一定存在。
+                  _last = picked + 1;
+                } else {
+                  // 用户手动修改结束节次，保留用户选择的值。
+                  _last = picked;
+                }
+                _time.text = ScheduleSlot.rangeFor(_slots, _period);
+              });
+            },
+    );
+  }
 
   String? _validateTime(String? value) {
     if (value == null || value.trim().isEmpty) return null;
@@ -234,6 +265,10 @@ class _CourseEditorState extends State<_CourseEditor> {
 
   Future<void> _submit() async {
     if (_saving || !_form.currentState!.validate()) return;
+    if (_first < 1 || _last <= _first || _last > _maxSection) {
+      _message(context, '结束节次必须大于开始节次，且不能超过当前节次时间表');
+      return;
+    }
     if (_weeks.isEmpty) {
       _message(context, '请至少选择一周');
       return;

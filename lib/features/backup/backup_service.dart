@@ -4,6 +4,7 @@ import 'package:campus_bridge/campus_bridge.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/schedule/schedule_edits.dart';
 import '../../core/schedule/schedule_preferences.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/widgets/widget_options.dart';
@@ -18,6 +19,36 @@ const _palette = 'app_palette';
 const _layout = 'home.modules.v1';
 const _changed = BackupError('账号已变化，请重新操作');
 typedef _Json = Map<String, dynamic>;
+
+/// 恢复课程数据时，本机已有手动课程/修改等，需要用户明确确认后才能替换。
+class BackupConflictException implements Exception {
+  const BackupConflictException({
+    required this.localAdded,
+    required this.localChanged,
+    required this.localHidden,
+    required this.incomingAdded,
+    required this.incomingChanged,
+    required this.incomingHidden,
+  });
+
+  final int localAdded;
+  final int localChanged;
+  final int localHidden;
+  final int incomingAdded;
+  final int incomingChanged;
+  final int incomingHidden;
+
+  String get message =>
+      '本机现有：$localAdded 门手动课程、$localChanged 项修改/调课、$localHidden 门隐藏课程；\n'
+      '备份包含：$incomingAdded 门手动课程、$incomingChanged 项修改/调课、$incomingHidden 门隐藏课程。\n'
+      '继续恢复将替换本机的手动课程与修改，不影响教务同步的原始课表。';
+}
+
+int _courseChanges(ScheduleEdits edits) =>
+    edits.changedCount + edits.movedCount + edits.adjustments.length;
+
+int _courseHidden(ScheduleEdits edits) =>
+    edits.hidden.where((id) => !edits.added.containsKey(id)).length;
 
 class BackupService {
   BackupService(this.store);
@@ -46,6 +77,8 @@ class BackupService {
       });
     } on BackupError {
       rethrow;
+    } on BackupConflictException {
+      rethrow;
     } catch (_) {
       throw const BackupError('无法读取本机设置，请检查所选项目后重试');
     }
@@ -67,6 +100,7 @@ class BackupService {
           BackupItem.preferences =>
             _read(prefs, store.schedulePreferencesKey) ??
                 const SchedulePreferences().toJson(),
+          BackupItem.courses => _courses(prefs, store),
           BackupItem.widgets => _widgetSettings(await WidgetOptions.load(null)),
           BackupItem.cat => _catSettings(_profile(prefs)),
         };
@@ -75,7 +109,8 @@ class BackupService {
       check();
       return BackupData.decode(
         jsonEncode({
-          'version': 1,
+          // v2: 含「课程与活动数据」；旧版设置码保持 v1。
+          'version': selection.contains(BackupItem.courses) ? 2 : 1,
           'items': items,
           if (includeCredentials)
             'credentials': {
@@ -88,7 +123,11 @@ class BackupService {
     });
   }
 
-  Future<void> apply(BackupData data, Set<BackupItem> selected) async {
+  Future<void> apply(
+    BackupData data,
+    Set<BackupItem> selected, {
+    bool replaceCourses = false,
+  }) async {
     final selection = selected.where((item) => item.supported).toSet();
     if (data.account != null && data.account != store.account) {
       throw const BackupError('设置码中的教务账号与当前账号不符');
@@ -99,7 +138,7 @@ class BackupService {
     }
     await _locked((prefs, check) async {
       final items = data.settings;
-      final writes = <String, Object>{};
+      final writes = <String, Object?>{};
       _Json? widgets;
       for (final item in selection) {
         final value = items[item.name] as _Json;
@@ -115,6 +154,58 @@ class BackupService {
             });
           case BackupItem.preferences:
             writes[store.schedulePreferencesKey] = jsonEncode(value);
+          case BackupItem.courses:
+            final semester = value['semester'] as String;
+            final localSemester =
+                store.schedule?.semester ??
+                store.originalSchedule?.semester ??
+                '';
+            if (localSemester.isNotEmpty &&
+                semester.isNotEmpty &&
+                semester != localSemester) {
+              throw BackupError(
+                '设置码中的课程属于 $semester 学期，当前课表为 $localSemester 学期，未修改课程',
+              );
+            }
+            final incoming = ScheduleEdits.fromJson(value['edits'] as _Json);
+            var local = store.edits;
+            final localRaw = _read(prefs, store.scheduleEditsKey);
+            if (localRaw != null) {
+              try {
+                local = ScheduleEdits.fromJson(localRaw);
+              } catch (_) {
+                local = store.edits;
+              }
+            }
+            if (!replaceCourses && !local.isEmpty) {
+              throw BackupConflictException(
+                localAdded: local.added.length,
+                localChanged: _courseChanges(local),
+                localHidden: _courseHidden(local),
+                incomingAdded: incoming.added.length,
+                incomingChanged: _courseChanges(incoming),
+                incomingHidden: _courseHidden(incoming),
+              );
+            }
+            writes[store.scheduleEditsKey] = jsonEncode(incoming.toJson());
+            // 覆盖课程后，旧的「删除全部课程」撤销快照已过期，一并清除。
+            writes[store.deleteAllBackupKey] = null;
+            if (value['semesterStart'] case final String start) {
+              writes[SettingsStore.semesterStartKey] = start;
+              writes[SettingsStore.semesterStartForKey] = semester;
+            }
+            if (value['semesterEnd'] case final String end) {
+              writes[SettingsStore.importedSemesterEndKey] = end;
+            }
+            if (value['importedSemesterId'] case final String id) {
+              writes[SettingsStore.importedSemesterKey] = id;
+            } else if (localSemester.isEmpty && semester.isNotEmpty) {
+              // 本机还没有课表时，让新建的本地学期沿用备份中的学期名称。
+              writes[SettingsStore.importedSemesterKey] = semester;
+            }
+            if (value['semesterTotalWeeks'] case final int weeks) {
+              writes[SettingsStore.importedSemesterWeeksKey] = weeks;
+            }
           case BackupItem.widgets:
             widgets = value;
           case BackupItem.cat:
@@ -140,7 +231,8 @@ class BackupService {
         );
         await loadAppearance();
       }
-      if (selection.contains(BackupItem.preferences)) {
+      if (selection.contains(BackupItem.preferences) ||
+          selection.contains(BackupItem.courses)) {
         await store.reloadCaches(publish: true);
       }
     } catch (_) {
@@ -177,6 +269,32 @@ _Json _catSettings(CatProfile cat) => {
   'enabled': cat.enabled,
 };
 
+_Json _courses(SharedPreferences prefs, SettingsStore store) {
+  final raw = _read(prefs, store.scheduleEditsKey);
+  var edits = store.edits;
+  if (raw != null) {
+    try {
+      edits = ScheduleEdits.fromJson(raw);
+    } catch (_) {
+      edits = store.edits;
+    }
+  }
+  return {
+    'version': 1,
+    'semester':
+        store.schedule?.semester ?? store.originalSchedule?.semester ?? '',
+    'edits': edits.toJson(),
+    if (store.semesterStart != null)
+      'semesterStart': store.semesterStart!.toIso8601String(),
+    if (store.semesterEnd != null)
+      'semesterEnd': store.semesterEnd!.toIso8601String(),
+    if (store.importedSemesterId != null)
+      'importedSemesterId': store.importedSemesterId,
+    if (store.semesterTotalWeeks != null)
+      'semesterTotalWeeks': store.semesterTotalWeeks,
+  };
+}
+
 _Json _widgetSettings(WidgetOptions options) => {
   'palette': options.palette,
   'opacity': options.opacity,
@@ -192,7 +310,7 @@ _Json _widgetSettings(WidgetOptions options) => {
 Future<void> _commit(
   SharedPreferences prefs,
   void Function() check,
-  Map<String, Object> writes,
+  Map<String, Object?> writes,
   _Json? widgets,
 ) async {
   final undo = <Future<void> Function()>[];
