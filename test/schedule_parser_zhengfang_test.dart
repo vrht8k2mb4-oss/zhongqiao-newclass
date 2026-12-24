@@ -83,7 +83,8 @@ void main() {
     expect(math.rawPeriod, '3-5节');
     final pe = data.courses[1];
     expect(pe.sections, [1, 2, 4]);
-    expect(pe.timeRange, '08:30-09:15');
+    // v5：没有时间的节次会用内置节次时间表补齐，4 节末尾落在 3-4 节的 11:30。
+    expect(pe.timeRange, '08:30-11:30');
     expect(data.notes.join(), contains('实训'));
     expect(data.slots.length, 12);
   });
